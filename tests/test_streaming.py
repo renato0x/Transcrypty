@@ -159,14 +159,21 @@ def test_overlap_deduplication_with_context_and_jitter_and_no_retraction():
     )
     sess.start()
     sess.feed(full_audio[: int(2.5 * 16000)])
-    time.sleep(0.08)
+    deadline = time.monotonic() + 1.5
+    while len(eng.windows) < 1 and time.monotonic() < deadline:
+        time.sleep(0.02)
     sess.feed(full_audio[int(2.5 * 16000) : int(2.6 * 16000)])
-    time.sleep(0.08)
+    deadline = time.monotonic() + 1.5
+    while "".join(committed) != "Um dois." and time.monotonic() < deadline:
+        time.sleep(0.03)
     # 2 passes at 2.5s and 2.6s -> cutoff 2.1s commits "Um dois." and trims 0.2s!
     assert "".join(committed) == "Um dois."
 
     sess.feed(full_audio[int(2.6 * 16000) :])
-    time.sleep(0.08)
+    prev_passes = len(eng.windows)
+    deadline = time.monotonic() + 1.5
+    while len(eng.windows) <= prev_passes and time.monotonic() < deadline:
+        time.sleep(0.03)
     out = sess.stop()
     assert out == "Um dois. Três quatro"
     assert "".join(committed) == "Um dois. Três quatro"
