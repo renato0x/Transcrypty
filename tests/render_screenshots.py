@@ -39,7 +39,7 @@ def _setup_states(notch: NotchWidget) -> list[tuple[str, str, dict]]:
         (
             "07_notification.png",
             "notification",
-            {"title": "Copiado", "subtitle": "Texto enviado ao clipboard", "icon": "check"},
+            {"title": "Copiado", "subtitle": "Salvo na área de transferência", "icon": "check"},
         ),
         ("08_download.png", "download", {"progress": 0.62, "label": "Baixando modelo"}),
         ("09_error.png", "error", {"message": "Microfone desconectado"}),

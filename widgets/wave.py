@@ -146,7 +146,7 @@ class WaveWidget(QWidget):
 
     def _tick(self) -> None:
         if self._mode == "idle":
-            self._phase += 0.082
+            self._phase += 0.052
         elif self._mode == "active":
             self._phase += 0.14
             # Gentle decay if no fresh RMS packet arrived in this frame
@@ -168,14 +168,14 @@ class WaveWidget(QWidget):
 
         if self._mode == "idle":
             base = 0.14 if self._compact else 0.16
-            amp = 0.44 if self._compact else 0.48
-            cap = 0.68 if self._compact else 0.72
+            amp = 0.22 if self._compact else 0.28
+            cap = 0.42 if self._compact else 0.48
             for i in range(n):
                 t = i / max(1, n - 1)
-                bell = 0.34 + 0.66 * (math.sin(t * math.pi) ** 0.85)
-                w1 = 0.5 + 0.5 * math.sin(self._phase + i * 0.44)
-                w2 = 0.5 + 0.5 * math.sin(self._phase * 1.48 - i * 0.31)
-                breath = 0.68 * w1 + 0.32 * w2
+                bell = 0.36 + 0.64 * (math.sin(t * math.pi) ** 0.9)
+                w1 = 0.5 + 0.5 * math.sin(self._phase + i * 0.26)
+                w2 = 0.5 + 0.5 * math.sin(self._phase * 0.68 - i * 0.16)
+                breath = 0.80 * w1 + 0.20 * w2
                 targets[i] = min(cap, base + amp * breath * bell)
 
         elif self._mode == "active":
@@ -256,11 +256,11 @@ class WaveWidget(QWidget):
             grad = QLinearGradient(x, y, x, y + bar_h)
             if self._mode == "idle":
                 if self._compact:
-                    alpha_top = min(255, int(175 + 65 * norm))
-                    alpha_bot = min(230, int(115 + 55 * norm))
+                    alpha_top = min(230, int(145 + 75 * norm))
+                    alpha_bot = min(190, int(95 + 65 * norm))
                 else:
-                    alpha_top = min(255, int(190 + 60 * norm))
-                    alpha_bot = min(235, int(125 + 60 * norm))
+                    alpha_top = min(245, int(175 + 65 * norm))
+                    alpha_bot = min(215, int(115 + 65 * norm))
                 grad.setColorAt(0.0, QColor(255, 255, 255, alpha_top))
                 grad.setColorAt(1.0, QColor(184, 179, 173, alpha_bot))
             elif self._mode == "processing":

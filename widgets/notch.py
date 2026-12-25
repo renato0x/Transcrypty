@@ -59,7 +59,7 @@ STATE_SPECS = {
     "listening": (240, 44),
     "live": (360, 44),
     "processing": (240, 44),
-    "notification": (220, 46),
+    "notification": (244, 46),
     "download": (260, 46),
     "error": (240, 46),
 }
@@ -179,6 +179,9 @@ def _make_font(pixel_size: int, weight: QFont.Weight = QFont.Weight.Normal) -> Q
     font.setFamilies(["Segoe UI Variable Text", "Segoe UI", "sans-serif"])
     font.setPixelSize(pixel_size)
     font.setWeight(weight)
+    font.setStyleStrategy(
+        QFont.StyleStrategy.PreferAntialias | QFont.StyleStrategy.NoSubpixelAntialias
+    )
     return font
 
 
@@ -596,7 +599,7 @@ class NotchWidget(QWidget):
         formats = []
         if committed:
             c_fmt = QTextCharFormat()
-            c_fmt.setForeground(QColor("#FFFFFF"))
+            c_fmt.setForeground(QColor("#F5F5F7"))
             fr_c = QTextLayout.FormatRange()
             fr_c.start = 0
             fr_c.length = len(committed)
@@ -614,7 +617,7 @@ class NotchWidget(QWidget):
             layout.setFormats(formats)
 
         text_w = float(STATE_SPECS["live"][0] - 32)
-        line_step = 19.0
+        line_step = 19.5
         y = 0.0
         lines = []
         layout.beginLayout()
@@ -634,8 +637,8 @@ class NotchWidget(QWidget):
         if not full.strip() or not lines:
             return 44
         visible_count = min(3, len(lines))
-        # Header (30 px) + visible lines (19 px each) + bottom breathing room (12 px)
-        height = 30 + visible_count * 19 + 12
+        # Header (33 px) + visible lines (20 px each) + bottom breathing room (13 px)
+        height = 33 + visible_count * 20 + 13
         return max(44, min(MAX_BODY_H, int(height)))
 
     def _layout_wave(self) -> None:
@@ -1026,12 +1029,12 @@ class NotchWidget(QWidget):
             # Row 1: compact status dot + "Pronto · Modo" inline
             dot_r = 2.5
             dot_cx = text_x + dot_r
-            dot_cy = 16.5
+            dot_cy = 17.0
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QColor("#30D158"))
             painter.drawEllipse(QPointF(dot_cx, dot_cy), dot_r, dot_r)
 
-            label_x = text_x + 11.0
+            label_x = text_x + 11.5
             status_font = _make_font(11, QFont.Weight.DemiBold)
             meta_font = _make_font(11, QFont.Weight.Normal)
             status_fm = QFontMetricsF(status_font)
@@ -1051,7 +1054,7 @@ class NotchWidget(QWidget):
             sep_text = " · "
             sep_w = meta_fm.horizontalAdvance(sep_text)
             painter.setFont(meta_font)
-            painter.setPen(QColor("#5A5A60"))
+            painter.setPen(QColor("#525258"))
             painter.drawText(
                 QRectF(sep_x, 9.0, sep_w + 2.0, 15.0),
                 Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
@@ -1074,7 +1077,7 @@ class NotchWidget(QWidget):
             hk_max_w = max(20.0, max_text_right - label_x)
             hk_text = hk_fm.elidedText(self._hotkey_label, Qt.TextElideMode.ElideRight, hk_max_w)
             painter.setFont(hk_font)
-            painter.setPen(QColor("#636366"))
+            painter.setPen(QColor("#7A7A80"))
             painter.drawText(
                 QRectF(label_x, 24.5, hk_max_w, 14.0),
                 Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
@@ -1111,10 +1114,10 @@ class NotchWidget(QWidget):
             if full.strip() and lines:
                 visible = lines[-3:]
                 first_y = visible[0].y()
-                text_top = 30.0
+                text_top = 33.0
                 text_x = left + 16.0
                 text_w = max(40.0, w - 32.0)
-                text_h = max(19.0, h - text_top - 10.0)
+                text_h = max(19.0, h - text_top - 12.0)
                 painter.save()
                 painter.setClipRect(QRectF(text_x, text_top, text_w, text_h))
                 layout.draw(painter, QPointF(text_x, text_top - first_y))
@@ -1136,14 +1139,14 @@ class NotchWidget(QWidget):
             painter.setFont(_make_font(11, QFont.Weight.Medium))
             painter.setPen(QColor("#D1D1D6"))
             painter.drawText(
-                QRectF(left + 16.0, 7.0, w - 76.0, 18.0),
+                QRectF(left + 18.0, 7.5, w - 80.0, 17.0),
                 Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
                 self._download_label,
             )
-            painter.setFont(_make_font(11, QFont.Weight.DemiBold))
-            painter.setPen(QColor("#FFFFFF"))
+            painter.setFont(_make_font(11, QFont.Weight.Medium))
+            painter.setPen(QColor("#EBEBF0"))
             painter.drawText(
-                QRectF(right - 58.0, 7.0, 42.0, 18.0),
+                QRectF(right - 60.0, 7.5, 42.0, 17.0),
                 Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
                 f"{pct}%",
             )
@@ -1174,14 +1177,14 @@ class NotchWidget(QWidget):
                 painter.setFont(title_font)
                 painter.setPen(QColor("#FFFFFF"))
                 painter.drawText(
-                    QRectF(tx, 6.0, tw, 17.0),
+                    QRectF(tx, 7.5, tw, 15.5),
                     Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
                     title,
                 )
                 painter.setFont(sub_font)
                 painter.setPen(QColor("#8E8E93"))
                 painter.drawText(
-                    QRectF(tx, 22.0, tw, 16.0),
+                    QRectF(tx, 24.0, tw, 15.0),
                     Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
                     subtitle,
                 )

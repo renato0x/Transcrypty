@@ -174,7 +174,7 @@ def test_notch_window_flags_dimensions_and_all_9_states():
         ("listening", {}, (240, 44)),
         ("live", {"committed": "Olá ", "provisional": "mundo"}, (360, 61)),
         ("processing", {}, (240, 44)),
-        ("notification", {"title": "Copiado", "subtitle": "Clipboard"}, (220, 46)),
+        ("notification", {"title": "Copiado", "subtitle": "Clipboard"}, (244, 46)),
         ("download", {"progress": 0.62}, (260, 46)),
         ("error", {"message": "Microfone desconectado"}, (240, 46)),
     ]
@@ -430,8 +430,8 @@ def test_wave_idle_mini_amplitude_is_lively():
     wave.set_compact(True)
     wave.snap_idle()
     heights = wave.bar_heights
-    assert max(heights) >= 0.30
-    assert (max(heights) - min(heights)) >= 0.12
+    assert 0.22 <= max(heights) <= 0.45
+    assert (max(heights) - min(heights)) >= 0.08
 
 
 def test_notch_hide_when_idle_hotzone_and_hover_reveal():

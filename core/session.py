@@ -187,7 +187,7 @@ class SessionController(QObject):
             pass
 
     def _emit_copied_notice(self) -> None:
-        self.notification_requested.emit("Copiado", "Texto enviado para a área de transferência")
+        self.notification_requested.emit("Copiado", "Salvo na área de transferência")
 
     def _set_state(self, new_state: str) -> None:
         if self._state != new_state:

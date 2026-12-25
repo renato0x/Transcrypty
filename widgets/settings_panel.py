@@ -121,6 +121,9 @@ def _make_font(pixel_size: int, weight: QFont.Weight = QFont.Weight.Normal) -> Q
     font.setFamilies(["Segoe UI Variable Text", "Segoe UI", "sans-serif"])
     font.setPixelSize(pixel_size)
     font.setWeight(weight)
+    font.setStyleStrategy(
+        QFont.StyleStrategy.PreferAntialias | QFont.StyleStrategy.NoSubpixelAntialias
+    )
     return font
 
 
@@ -519,11 +522,25 @@ class HotkeyCaptureButton(QPushButton):
                 " color: #F2F2F7;"
                 " border: 1px solid #26262A;"
                 " border-radius: 8px;"
-                " padding: 0px 10px;"
-                " text-align: center;"
+                " padding: 0px 64px 0px 12px;"
+                " text-align: left;"
                 "}"
                 "QPushButton:hover { border-color: #3A3A42; background-color: #202026; }"
                 "QPushButton:focus { border-color: #FFFFFF; }"
+            )
+
+    def paintEvent(self, event) -> None:
+        super().paintEvent(event)
+        if not self._capturing:
+            painter = QPainter(self)
+            painter.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+            painter.setFont(_make_font(11, QFont.Weight.Normal))
+            painter.setPen(QColor("#A1A1A6") if self.underMouse() else QColor("#6E6E73"))
+            hint_rect = QRectF(0.0, 0.0, max(0.0, float(self.width()) - 12.0), float(self.height()))
+            painter.drawText(
+                hint_rect,
+                Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
+                "Alterar",
             )
 
     def _on_clicked(self) -> None:
@@ -795,7 +812,7 @@ class SettingsPanel(QWidget):
 
         # Language
         lang_block = QVBoxLayout()
-        lang_block.setSpacing(5)
+        lang_block.setSpacing(4)
         lang_lbl = QLabel("Idioma", self)
         lang_lbl.setFont(_make_font(12, QFont.Weight.Medium))
         lang_lbl.setStyleSheet("color: #A1A1A6;")
@@ -809,9 +826,10 @@ class SettingsPanel(QWidget):
 
         self.language_hint = QLabel("Detecção automática pelo modelo", self)
         self.language_hint.setFont(_make_font(11, QFont.Weight.Normal))
-        self.language_hint.setStyleSheet("color: #8E8E93;")
+        self.language_hint.setStyleSheet("color: #7A7A80;")
         lang_block.addWidget(self.language_hint)
         root.addLayout(lang_block)
+        root.addSpacing(2)
 
         # Primary toggles
         toggles_block = QVBoxLayout()
@@ -963,6 +981,11 @@ class SettingsPanel(QWidget):
         self.updates_button = self._make_footer_link("Verificar atualizações")
         self.about_button = self._make_footer_link("Sobre")
         self.quit_button = self._make_footer_link("Sair")
+        self.quit_button.setStyleSheet(
+            "QPushButton { background: transparent; border: none; color: #98989D; padding: 2px 3px; }"
+            "QPushButton:hover { color: #FF6B60; }"
+            "QPushButton:focus { color: #FF6B60; text-decoration: underline; }"
+        )
 
         self.updates_button.clicked.connect(self._on_updates_clicked)
         self.about_button.clicked.connect(self._on_about_clicked)
