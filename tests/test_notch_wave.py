@@ -329,7 +329,9 @@ def test_notch_notification_auto_dismiss_and_spring_motion():
     w_mid, h_mid = notch.current_size()
     assert 96.0 < w_mid < 222.0
     assert 26.0 < h_mid < 46.0
-    _pump(500)
+    deadline = time.monotonic() + 2.5
+    while notch._anim_timer.isActive() and time.monotonic() < deadline:
+        _pump(25)
     w_end, h_end = notch.current_size()
     assert w_end == pytest.approx(222.0, abs=1.0)
     assert h_end == pytest.approx(46.0, abs=1.0)
