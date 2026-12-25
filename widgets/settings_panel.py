@@ -744,8 +744,15 @@ class SettingsPanel(QWidget):
         self._cfg_saver = cfg_saver or config.save
         self._device_lister = device_lister or list_input_devices
         self._autostart_setter = autostart_setter or autostart.set_enabled
-        self._autostart_getter = autostart_getter or autostart.is_enabled
+        self._autostart_getter = autostart_getter
         self._about_dialog: Optional[AboutDialog] = None
+        self._syncing = False
+
+        if self._autostart_getter is not None:
+            try:
+                self._cfg["autostart"] = bool(self._autostart_getter())
+            except Exception:
+                pass
 
         self.setFixedWidth(CARD_WIDTH + 2 * SHADOW_MARGIN)
 
@@ -970,7 +977,7 @@ class SettingsPanel(QWidget):
 
         self.set_advanced_expanded(False)
         self.refresh_devices()
-        self.apply_config(self._cfg)
+        self.set_config(self._cfg)
 
     def _make_divider(self) -> QFrame:
         line = QFrame(self)
@@ -1053,46 +1060,55 @@ class SettingsPanel(QWidget):
 
             self.mic_combo.setCurrentIndex(matched_idx)
 
-    def apply_config(self, cfg: dict) -> None:
+    def set_config(self, cfg: dict) -> None:
         if not isinstance(cfg, dict):
             return
-        self._cfg = dict(cfg)
+        self._syncing = True
+        try:
+            self._cfg = dict(cfg)
 
-        self.mode_control.set_current(self._cfg.get("mode", "toggle"), emit=False)
+            self.mode_control.set_current(self._cfg.get("mode", "toggle"), emit=False)
 
-        lang_code = str(self._cfg.get("language", "auto"))
-        with QSignalBlocker(self.language_combo):
-            idx = self.language_combo.findData(lang_code)
-            self.language_combo.setCurrentIndex(idx if idx >= 0 else 0)
+            lang_code = str(self._cfg.get("language", "auto"))
+            with QSignalBlocker(self.language_combo):
+                idx = self.language_combo.findData(lang_code)
+                self.language_combo.setCurrentIndex(idx if idx >= 0 else 0)
 
-        with QSignalBlocker(self.auto_send_switch):
-            self.auto_send_switch.setChecked(bool(self._cfg.get("auto_send", False)))
-        with QSignalBlocker(self.sounds_switch):
-            self.sounds_switch.setChecked(bool(self._cfg.get("sounds", True)))
-        with QSignalBlocker(self.idle_minimize_switch):
-            self.idle_minimize_switch.setChecked(bool(self._cfg.get("idle_minimize", True)))
+            with QSignalBlocker(self.auto_send_switch):
+                self.auto_send_switch.setChecked(bool(self._cfg.get("auto_send", False)))
+            with QSignalBlocker(self.sounds_switch):
+                self.sounds_switch.setChecked(bool(self._cfg.get("sounds", True)))
+            with QSignalBlocker(self.idle_minimize_switch):
+                self.idle_minimize_switch.setChecked(bool(self._cfg.get("idle_minimize", True)))
 
-        profile = str(self._cfg.get("profile", "balanced"))
-        if profile == "custom" or profile not in PROFILE_SETTINGS:
-            self.profile_control.set_current(None, emit=False)
-            self.custom_profile_badge.setVisible(True)
-        else:
-            self.profile_control.set_current(profile, emit=False)
-            self.custom_profile_badge.setVisible(False)
+            profile = str(self._cfg.get("profile", "balanced"))
+            if profile == "custom" or profile not in PROFILE_SETTINGS:
+                self.profile_control.set_current(None, emit=False)
+                self.custom_profile_badge.setVisible(True)
+            else:
+                self.profile_control.set_current(profile, emit=False)
+                self.custom_profile_badge.setVisible(False)
 
-        self.refresh_devices()
-        self.hotkey_button.set_hotkey(str(self._cfg.get("hotkey", "ctrl+shift")))
+            self.refresh_devices()
+            self.hotkey_button.set_hotkey(str(self._cfg.get("hotkey", "ctrl+shift")))
 
-        with QSignalBlocker(self.autostart_switch):
-            self.autostart_switch.setChecked(bool(self._cfg.get("autostart", False)))
+            with QSignalBlocker(self.autostart_switch):
+                self.autostart_switch.setChecked(bool(self._cfg.get("autostart", False)))
 
-        silence_val = int(self._cfg.get("silence_ms", 1500))
-        snapped = max(800, min(3000, int(round(silence_val / 100.0) * 100)))
-        with QSignalBlocker(self.silence_slider):
-            self.silence_slider.setValue(snapped)
-        self.silence_value_label.setText(f"{snapped} ms")
+            silence_val = int(self._cfg.get("silence_ms", 1500))
+            snapped = max(800, min(3000, int(round(silence_val / 100.0) * 100)))
+            with QSignalBlocker(self.silence_slider):
+                self.silence_slider.setValue(snapped)
+            self.silence_value_label.setText(f"{snapped} ms")
+        finally:
+            self._syncing = False
+
+    def apply_config(self, cfg: dict) -> None:
+        self.set_config(cfg)
 
     def _save_and_emit(self) -> None:
+        if self._syncing:
+            return
         snapshot = dict(self._cfg)
         try:
             self._cfg_saver(snapshot)

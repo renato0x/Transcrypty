@@ -8,11 +8,11 @@ import threading
 import traceback
 from typing import Optional
 
-from PySide6.QtCore import QObject, Qt
+from PySide6.QtCore import QObject, QTimer, Qt
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QMessageBox
 
-from core import config
+from core import autostart, config
 from core.hotkey import GlobalHotkeyService
 from core.logger import setup_logger
 from core.session import SessionController
@@ -82,7 +82,7 @@ class AppController(QObject):
         self.cfg = dict(cfg) if cfg is not None else config.load()
 
         self.notch = notch or NotchWidget(self.cfg)
-        self.panel = panel or SettingsPanel(self.cfg)
+        self.panel = panel or SettingsPanel(self.cfg, autostart_getter=autostart.is_enabled)
         self.tray = tray or TrayIcon(icon_path=icon_path)
         self.hotkey_service = hotkey_service or GlobalHotkeyService(
             hotkey=str(self.cfg.get("hotkey", "ctrl+shift")),
@@ -94,6 +94,7 @@ class AppController(QObject):
         self._manual_update_check = False
         self._update_busy = False
         self._downloading_update = False
+        self._pending_update_info: Optional[UpdateInfo] = None
 
         self._wire_signals()
 
@@ -104,13 +105,15 @@ class AppController(QObject):
         self.hotkey_service.push_stopped.connect(self.session.on_push_stop)
         self.hotkey_service.hook_error.connect(self.notch.show_error)
 
-        # SessionController -> NotchWidget
-        self.session.state_changed.connect(self.notch.set_state)
+        # SessionController -> NotchWidget & Config sync
+        self.session.state_changed.connect(self._on_session_state_changed)
         self.session.level_changed.connect(self.notch.set_level)
         self.session.partial_text_changed.connect(self.notch.set_partial_text)
         self.session.download_progress.connect(self.notch.set_download_progress)
         self.session.notification_requested.connect(self.notch.show_notification)
         self.session.error_occurred.connect(self.notch.show_error)
+        if hasattr(self.session, "config_updated"):
+            self.session.config_updated.connect(self._on_session_config_updated)
 
         # NotchWidget -> Config & SettingsPanel
         self.notch.position_changed.connect(self._on_notch_position_changed)
@@ -166,7 +169,28 @@ class AppController(QObject):
     def _on_notch_position_changed(self, pos: object) -> None:
         self.cfg["notch_pos"] = pos
         config.save(self.cfg)
-        self.panel.apply_config(self.cfg)
+        self.panel.set_config(self.cfg)
+
+    def _on_session_state_changed(self, state: str) -> None:
+        if state == "idle" and self.notch.state in ("notification", "error"):
+            pass
+        else:
+            self.notch.set_state(state)
+
+        if state == "idle" and self._pending_update_info is not None:
+            self._flush_pending_update()
+
+    def _on_session_config_updated(self, new_cfg: dict) -> None:
+        old_hotkey = self.cfg.get("hotkey")
+        old_mode = self.cfg.get("mode")
+        self.cfg = dict(new_cfg)
+        self.panel.set_config(self.cfg)
+        self.notch.apply_config(self.cfg)
+        if self.cfg.get("hotkey") != old_hotkey or self.cfg.get("mode") != old_mode:
+            self.hotkey_service.update_hotkey(
+                str(self.cfg.get("hotkey", "ctrl+shift")),
+                str(self.cfg.get("mode", "toggle")),
+            )
 
     def _on_settings_changed(self, new_cfg: dict) -> None:
         old_hotkey = self.cfg.get("hotkey")
@@ -193,9 +217,20 @@ class AppController(QObject):
         self._update_busy = True
         threading.Thread(target=self.checker.run, daemon=True).start()
 
-    def _on_update_available(self, info: UpdateInfo) -> None:
+    def _on_update_available(self, info: UpdateInfo, manual: Optional[bool] = None) -> None:
         self._update_busy = False
-        if not self._manual_update_check:
+        is_manual = self._manual_update_check if manual is None else bool(manual)
+        if not is_manual:
+            if self.notch.state in ("listening", "live", "processing", "download") or (
+                getattr(self.session, "state", "idle")
+                in ("listening", "live", "processing", "downloading")
+            ):
+                self._pending_update_info = info
+                return
+            if self.notch.state in ("notification", "error"):
+                self._pending_update_info = info
+                QTimer.singleShot(300, self._flush_pending_update)
+                return
             self.notch.show_notification(
                 "Atualização disponível",
                 f"Versão v{info.version} pronta",
@@ -221,6 +256,25 @@ class AppController(QObject):
                 target=lambda: self.checker.download(info),
                 daemon=True,
             ).start()
+
+    def _flush_pending_update(self) -> None:
+        if self._pending_update_info is None:
+            return
+        if self.notch.state in ("listening", "live", "processing", "download") or (
+            getattr(self.session, "state", "idle")
+            in ("listening", "live", "processing", "downloading")
+        ):
+            return
+        if self.notch.state in ("notification", "error"):
+            QTimer.singleShot(300, self._flush_pending_update)
+            return
+        info = self._pending_update_info
+        self._pending_update_info = None
+        self.notch.show_notification(
+            "Atualização disponível",
+            f"Versão v{info.version} pronta",
+            duration_ms=3500,
+        )
 
     def _on_up_to_date(self) -> None:
         self._update_busy = False

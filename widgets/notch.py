@@ -220,6 +220,7 @@ class NotchWidget(QWidget):
         initial_state = "idle_mini" if self._idle_minimize else "idle_full"
         init_w, init_h = STATE_SPECS[initial_state]
         self._state = initial_state
+        self._session_state = initial_state
         self._prev_state = initial_state
         self._fade = 1.0
 
@@ -371,6 +372,15 @@ class NotchWidget(QWidget):
         resolved = self._normalize_state_name(state)
         self._apply_state_kwargs(resolved, kwargs)
 
+        if resolved in _WAVE_STATES:
+            self._session_state = resolved
+
+        if self._state in ("notification", "error") and self._dismiss_timer.isActive():
+            if resolved in ("idle_mini", "idle_full"):
+                return
+            if resolved == "live" and self._state == "notification":
+                return
+
         if resolved in _NON_COLLAPSIBLE_STATES:
             self._hover_open_timer.stop()
             self._hover_close_timer.stop()
@@ -420,6 +430,9 @@ class NotchWidget(QWidget):
         self._anim_timer.stop()
         self._pulse_timer.stop()
 
+        if resolved in _WAVE_STATES:
+            self._session_state = resolved
+
         self._prev_state = resolved
         self._state = resolved
         self._fade = 1.0
@@ -453,6 +466,9 @@ class NotchWidget(QWidget):
             self.update()
         elif self._state == "listening" and (self._committed_text or self._provisional_text):
             self.set_state("live")
+        elif self._state in ("notification", "error") and self._session_state in ("listening", "live"):
+            if self._committed_text or self._provisional_text:
+                self._session_state = "live"
 
     def set_download_progress(self, progress: float, label: Optional[str] = None) -> None:
         try:
@@ -654,7 +670,11 @@ class NotchWidget(QWidget):
 
     def _on_dismiss_timeout(self) -> None:
         if self._state in ("notification", "error"):
-            self.set_state(self._idle_state_name())
+            if self._session_state in ("listening", "live", "processing", "download"):
+                target = self._session_state
+            else:
+                target = self._idle_state_name()
+            self.set_state(target)
 
     # ------------------------------------------------------------------
     # Multi-monitor positioning & drag along top edge

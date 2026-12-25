@@ -276,3 +276,15 @@ def test_download_and_verify_rejects_non_http_url(tmp_path):
     )
     with pytest.raises(ValueError, match="scheme"):
         updater.download_and_verify(info, dest_dir=str(tmp_path))
+
+
+@pytest.mark.parametrize("bad_url", ["https://example.test/..", "https://example.test/."])
+def test_download_and_verify_rejects_dot_segment_filename(tmp_path, bad_url):
+    info = updater.UpdateInfo(
+        version="1.0.0",
+        installer_url=bad_url,
+        sha256_url="https://example.test/Setup.exe.sha256",
+        html_url="https://example.test/rel",
+    )
+    with pytest.raises(ValueError, match="Invalid installer filename"):
+        updater.download_and_verify(info, dest_dir=str(tmp_path))

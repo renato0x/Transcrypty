@@ -33,8 +33,8 @@ class WaveWidget(QWidget):
 
         self._timer = QTimer(self)
         self._timer.setTimerType(Qt.TimerType.PreciseTimer)
+        self._timer.setInterval(self.TICK_MS)
         self._timer.timeout.connect(self._tick)
-        self._timer.start(self.TICK_MS)
 
     @property
     def mode(self) -> str:
@@ -128,6 +128,19 @@ class WaveWidget(QWidget):
     def advance(self, steps: int = 1) -> None:
         for _ in range(max(1, steps)):
             self._tick()
+
+    def showEvent(self, event) -> None:
+        if not self._timer.isActive():
+            self._timer.start(self.TICK_MS)
+        super().showEvent(event)
+
+    def hideEvent(self, event) -> None:
+        self._timer.stop()
+        super().hideEvent(event)
+
+    def closeEvent(self, event) -> None:
+        self._timer.stop()
+        super().closeEvent(event)
 
     def _tick(self) -> None:
         if self._mode == "idle":

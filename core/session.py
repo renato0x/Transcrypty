@@ -75,12 +75,14 @@ class SessionController(QObject):
     download_progress = Signal(float)
     notification_requested = Signal(str, str)
     error_occurred = Signal(str)
+    config_updated = Signal(dict)
 
     _committed_sig = Signal(int, str)
     _partial_sig = Signal(int, str)
     _finalize_done_sig = Signal(int, str)
+    _finalize_error_sig = Signal(int, str)
     _download_progress_sig = Signal(float)
-    _prepare_done_sig = Signal(bool, str)
+    _prepare_done_sig = Signal(bool, str, object)
 
     def __init__(
         self,
@@ -138,6 +140,8 @@ class SessionController(QObject):
         self._engine_threads: int = max(1, int(self._cfg.get("threads", 4)))
         self._pending_engine_rebuild: bool = False
         self._disposed: bool = False
+        self._prepare_thread: Optional[threading.Thread] = None
+        self._finalize_thread: Optional[threading.Thread] = None
 
         self._recorder: Optional[AudioRecorder] = self._recorder_factory(
             samplerate=16000,
@@ -157,6 +161,7 @@ class SessionController(QObject):
         self._committed_sig.connect(self._on_committed_qt, Qt.ConnectionType.QueuedConnection)
         self._partial_sig.connect(self._on_partial_qt, Qt.ConnectionType.QueuedConnection)
         self._finalize_done_sig.connect(self._on_finalize_done_qt, Qt.ConnectionType.QueuedConnection)
+        self._finalize_error_sig.connect(self._on_finalize_error_qt, Qt.ConnectionType.QueuedConnection)
         self._download_progress_sig.connect(
             self._on_download_progress_qt, Qt.ConnectionType.QueuedConnection
         )
@@ -189,16 +194,19 @@ class SessionController(QObject):
             self._state = new_state
             self.state_changed.emit(new_state)
 
-    def _ensure_engine_loaded(self) -> asr.ASREngine:
-        threads = max(1, int(self._cfg.get("threads", 4)))
-        if self._engine is None or self._engine_threads != threads:
+    def _ensure_engine_loaded(self, threads: Optional[int] = None) -> asr.ASREngine:
+        target_threads = max(
+            1,
+            int(self._cfg.get("threads", 4) if threads is None else threads),
+        )
+        if self._engine is None or self._engine_threads != target_threads:
             if self._engine is not None:
                 try:
                     self._engine.unload()
                 except Exception:
                     pass
-            self._engine = self._engine_factory(threads)
-            self._engine_threads = threads
+            self._engine = self._engine_factory(target_threads)
+            self._engine_threads = target_threads
         if not getattr(self._engine, "loaded", False):
             self._engine.load()
         return self._engine
@@ -284,42 +292,49 @@ class SessionController(QObject):
             args=(need_download, need_benchmark),
             daemon=True,
         )
+        self._prepare_thread = thread
         thread.start()
 
     def _prepare_worker(self, need_download: bool, need_benchmark: bool) -> None:
         try:
             if need_download:
                 self._download_fn(lambda p: self._download_progress_sig.emit(float(p)))
+            if self._disposed:
+                return
 
             self._ensure_engine_loaded()
+            if self._disposed:
+                return
 
+            bench_updates = None
             if need_benchmark:
                 cur_profile = str(self._cfg.get("profile", "balanced"))
                 result = self._benchmark_fn(self._engine_factory, cur_profile)
-                self._cfg["benchmarked"] = True
+                if self._disposed:
+                    return
+                bench_updates = {"benchmarked": True}
                 if isinstance(result, dict):
                     for key in ("profile", "threads", "step_ms"):
                         if key in result:
-                            self._cfg[key] = result[key]
+                            bench_updates[key] = result[key]
                 elif isinstance(result, str) and result:
-                    self._cfg["profile"] = result
+                    bench_updates["profile"] = result
                     if result in PROFILE_PARAMS:
                         threads, step_ms = PROFILE_PARAMS[result]
-                        self._cfg["threads"] = threads
-                        self._cfg["step_ms"] = step_ms
+                        bench_updates["threads"] = threads
+                        bench_updates["step_ms"] = step_ms
 
-                new_threads = max(1, int(self._cfg.get("threads", 4)))
+                new_threads = max(
+                    1, int(bench_updates.get("threads", self._cfg.get("threads", 4)))
+                )
                 if self._engine_threads != new_threads:
-                    self._ensure_engine_loaded()
+                    self._ensure_engine_loaded(threads=new_threads)
+                    if self._disposed:
+                        return
 
-                try:
-                    self._cfg_saver(dict(self._cfg))
-                except Exception:
-                    pass
-
-            self._prepare_done_sig.emit(True, "")
+            self._prepare_done_sig.emit(True, "", bench_updates)
         except Exception as exc:
-            self._prepare_done_sig.emit(False, str(exc))
+            self._prepare_done_sig.emit(False, str(exc), None)
 
     def _on_download_progress_qt(self, progress: float) -> None:
         if self._disposed:
@@ -327,7 +342,7 @@ class SessionController(QObject):
         clamped = max(0.0, min(1.0, float(progress)))
         self.download_progress.emit(clamped)
 
-    def _on_prepare_done_qt(self, ok: bool, err_msg: str) -> None:
+    def _on_prepare_done_qt(self, ok: bool, err_msg: str, bench_updates: object = None) -> None:
         if self._disposed:
             return
         if not ok:
@@ -336,8 +351,20 @@ class SessionController(QObject):
             self._rebuild_engine_if_needed()
             msg = err_msg or "Falha ao preparar modelo"
             self.error_occurred.emit(msg)
-            self.notification_requested.emit("Erro no modelo", msg)
             return
+
+        if isinstance(bench_updates, dict):
+            for key in ("benchmarked", "profile", "threads", "step_ms"):
+                if key in bench_updates:
+                    self._cfg[key] = bench_updates[key]
+            try:
+                self._cfg_saver(dict(self._cfg))
+            except Exception:
+                pass
+            self.config_updated.emit(dict(self._cfg))
+            new_threads = max(1, int(self._cfg.get("threads", 4)))
+            if self._engine_threads != new_threads:
+                self._pending_engine_rebuild = True
 
         if self._mode == "push" and not self._push_held:
             self._set_state("idle")
@@ -363,7 +390,6 @@ class SessionController(QObject):
             self._play_sound(sounds.error)
             self._set_state("error")
             self.error_occurred.emit(msg)
-            self.notification_requested.emit("Microfone", msg)
             return
 
         self._session_seq += 1
@@ -439,6 +465,7 @@ class SessionController(QObject):
             args=(seq, streaming),
             daemon=True,
         )
+        self._finalize_thread = thread
         thread.start()
 
     def _finalize_worker(self, seq: int, streaming: Optional[StreamingSession]) -> None:
@@ -447,8 +474,7 @@ class SessionController(QObject):
             try:
                 full_text = streaming.stop()
             except Exception as exc:
-                self._finalize_done_sig.emit(seq, "")
-                self.error_occurred.emit(str(exc))
+                self._finalize_error_sig.emit(seq, str(exc))
                 return
         self._finalize_done_sig.emit(seq, full_text)
 
@@ -484,6 +510,17 @@ class SessionController(QObject):
         self._set_state("idle")
         self._rebuild_engine_if_needed()
 
+    def _on_finalize_error_qt(self, seq: int, err_msg: str) -> None:
+        if self._disposed or seq != self._session_seq:
+            return
+        self._streaming = None
+        self._silence_detector = None
+        self._provisional_text = ""
+        self._play_sound(sounds.error)
+        self._set_state("error")
+        self.error_occurred.emit(err_msg or "Erro ao finalizar transcrição")
+        self._rebuild_engine_if_needed()
+
     def cleanup(self) -> None:
         self._disposed = True
         self._poll_timer.stop()
@@ -500,6 +537,12 @@ class SessionController(QObject):
             except Exception:
                 pass
             self._streaming = None
+        cur = threading.current_thread()
+        for thread in (self._prepare_thread, self._finalize_thread):
+            if thread is not None and thread.is_alive() and thread is not cur:
+                thread.join(timeout=2.0)
+        self._prepare_thread = None
+        self._finalize_thread = None
         if self._engine is not None:
             try:
                 self._engine.unload()

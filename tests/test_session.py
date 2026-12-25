@@ -386,7 +386,7 @@ def test_mic_error_transitions_to_error_and_notifies():
     ctrl.on_tap()
     assert states[-1] == "error"
     assert len(errors) == 1
-    assert len(notices) == 1
+    assert notices == []
 
     # Recover once mic works again
     rec.fail_start = False
@@ -526,4 +526,159 @@ def test_cleanup_stops_recorder_streaming_and_unloads_engine():
     assert rec.recording is False
     assert eng.unload_calls == 1
     assert ctrl._streaming is None
+
+
+def test_first_run_benchmark_emits_config_updated_without_clobbering_apply_config():
+    _ensure_qapp()
+    installed = {"flag": False}
+    saved_cfgs = []
+    rec = FakeRecorder()
+    prep_entered = threading.Event()
+    allow_finish = threading.Event()
+
+    def fake_download(progress_cb):
+        progress_cb(0.2)
+        prep_entered.set()
+        allow_finish.wait(timeout=2.0)
+        progress_cb(1.0)
+        installed["flag"] = True
+
+    ctrl = SessionController(
+        cfg=_base_cfg(mode="toggle", profile="max", threads=6, step_ms=300, benchmarked=False),
+        engine_factory=lambda t: FakeEngine(threads=t),
+        recorder_factory=lambda **kw: rec,
+        vad_factory=lambda: None,
+        injector=ThreadCheckingInjector(_ensure_qapp().thread()),
+        download_fn=fake_download,
+        is_installed_fn=lambda: installed["flag"],
+        benchmark_fn=lambda ef, p: "economy",
+        cfg_saver=lambda c: saved_cfgs.append(dict(c)),
+    )
+    updated_cfgs = []
+    ctrl.config_updated.connect(updated_cfgs.append)
+
+    ctrl.on_tap()
+    assert prep_entered.wait(timeout=2.0)
+    # Concurrent apply_config while prep is running must not be clobbered by benchmark merge
+    ctrl.apply_config(
+        _base_cfg(
+            mode="toggle",
+            hotkey="ctrl+alt+z",
+            auto_send=True,
+            profile="max",
+            threads=6,
+            step_ms=300,
+            benchmarked=False,
+        )
+    )
+    allow_finish.set()
+
+    assert _wait_until(lambda: ctrl.state == "listening", timeout=3.0)
+    assert len(updated_cfgs) == 1
+    assert updated_cfgs[0]["benchmarked"] is True
+    assert updated_cfgs[0]["profile"] == "economy"
+    assert updated_cfgs[0]["threads"] == 2
+    assert updated_cfgs[0]["step_ms"] == 600
+    assert updated_cfgs[0]["hotkey"] == "ctrl+alt+z"
+    assert updated_cfgs[0]["auto_send"] is True
+    assert saved_cfgs[-1] == updated_cfgs[0]
+
+    ctrl.cleanup()
+
+
+def test_cleanup_waits_for_finalize_worker_before_engine_unload():
+    _ensure_qapp()
+    rec = FakeRecorder()
+    events = []
+    recognize_started = threading.Event()
+
+    class SlowFinalizeEngine(FakeEngine):
+        def recognize(self, audio):
+            events.append("recognize_start")
+            recognize_started.set()
+            time.sleep(0.08)
+            events.append("recognize_end")
+            return [Token(" ok", 0.05, 0.15)]
+
+        def unload(self):
+            events.append("unload")
+            super().unload()
+
+    eng = SlowFinalizeEngine()
+    eng.load()
+
+    ctrl = SessionController(
+        cfg=_base_cfg(mode="toggle", step_ms=500),
+        engine_factory=lambda t: eng,
+        recorder_factory=lambda **kw: rec,
+        vad_factory=lambda: None,
+        injector=ThreadCheckingInjector(_ensure_qapp().thread()),
+        is_installed_fn=lambda: True,
+    )
+
+    ctrl.on_tap()
+    assert ctrl.state == "listening"
+    rec.push_chunk(_speech_chunk(8000), rms=0.3)
+    _wait_until(lambda: len(rec._chunks) == 0, timeout=1.0)
+
+    ctrl.on_tap()
+    assert recognize_started.wait(timeout=2.0)
+    ctrl.cleanup()
+
+    assert "recognize_end" in events
+    assert "unload" in events
+    assert events.index("recognize_end") < events.index("unload")
+
+
+def test_finalize_worker_exception_marshaled_to_qt_thread_with_error_state():
+    app = _ensure_qapp()
+    rec = FakeRecorder()
+    eng = FakeEngine()
+    eng.load()
+
+    ctrl = SessionController(
+        cfg=_base_cfg(mode="toggle", step_ms=500),
+        engine_factory=lambda t: eng,
+        recorder_factory=lambda **kw: rec,
+        vad_factory=lambda: None,
+        injector=ThreadCheckingInjector(app.thread()),
+        is_installed_fn=lambda: True,
+    )
+
+    error_threads = []
+    state_threads = []
+    errors = []
+    states = []
+    notices = []
+
+    def on_err(msg):
+        error_threads.append(QThread.currentThread())
+        errors.append(msg)
+
+    def on_state(st):
+        state_threads.append(QThread.currentThread())
+        states.append(st)
+
+    ctrl.error_occurred.connect(on_err)
+    ctrl.state_changed.connect(on_state)
+    ctrl.notification_requested.connect(lambda t, s: notices.append((t, s)))
+
+    ctrl.on_tap()
+    assert ctrl.state == "listening"
+
+    def broken_stop():
+        raise RuntimeError("boom in finalize")
+
+    ctrl._streaming.stop = broken_stop
+    ctrl.on_tap()
+
+    assert _wait_until(lambda: ctrl.state == "error", timeout=2.0)
+    assert states[-1] == "error"
+    assert errors == ["boom in finalize"]
+    assert all(t is app.thread() for t in error_threads)
+    assert all(t is app.thread() for t in state_threads)
+    assert ctrl._streaming is None
+    assert ctrl._silence_detector is None
+    assert notices == []
+
 

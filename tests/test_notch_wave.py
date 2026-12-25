@@ -338,6 +338,76 @@ def test_notch_notification_auto_dismiss_and_spring_motion():
     notch.close()
 
 
+def test_notch_notification_and_error_preserved_over_idle_and_returns_to_live():
+    _ensure_qapp()
+    notch = NotchWidget({"idle_minimize": True})
+    notch.set_state_immediate("processing")
+
+    # Late "Copiado" notification right before stop_recording emits "idle"
+    notch.show_notification("Copiado", "Área de transferência", duration_ms=220)
+    notch.set_state("idle")
+    assert notch.state == "notification"
+    assert notch._dismiss_timer.isActive()
+    _pump(80)
+    assert notch.state == "notification"
+
+    # Once dismiss timer fires, settles cleanly to idle_mini (or idle_full if toggled)
+    _pump(220)
+    assert notch.state == "idle_mini"
+
+    notch.apply_config({"idle_minimize": False})
+    notch.show_error("Microfone desconectado", duration_ms=220)
+    notch.set_state("idle")
+    assert notch.state == "error"
+    _pump(300)
+    assert notch.state == "idle_full"
+
+    # Notification during active "live" recording preserves notice over live updates & returns to live
+    notch.set_state_immediate("live", committed="Olá", provisional="")
+    notch.show_notification("Copiado", "Foco alterado", duration_ms=240)
+    assert notch.state == "notification"
+    notch.set_state("live")
+    notch.set_partial_text("Olá mundo", "agora")
+    assert notch.state == "notification"
+    _pump(320)
+    assert notch.state == "live"
+    assert notch._committed_text == "Olá mundo"
+    assert notch._provisional_text == "agora"
+
+    # Starting a new recording interrupts an active notification immediately
+    notch.set_state_immediate("listening")
+    notch.show_notification("Copiado", "Aviso", duration_ms=500)
+    assert notch.state == "notification"
+    notch.set_state("listening")
+    assert notch.state == "listening"
+    assert not notch._dismiss_timer.isActive()
+    notch.close()
+
+
+def test_wave_timer_pauses_when_hidden_and_resumes_when_shown():
+    _ensure_qapp()
+    notch = NotchWidget({"idle_minimize": True})
+    notch.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen, True)
+
+    assert not notch.wave._timer.isActive()
+    notch.show()
+    _ensure_qapp().processEvents()
+    assert notch.wave._timer.isActive()
+
+    # Switching to hover/notification hides WaveWidget and stops its 60 fps timer
+    notch.set_state_immediate("hover")
+    _ensure_qapp().processEvents()
+    assert not notch.wave.isVisible()
+    assert not notch.wave._timer.isActive()
+
+    # Switching back to listening shows WaveWidget and resumes its timer
+    notch.set_state_immediate("listening")
+    _ensure_qapp().processEvents()
+    assert notch.wave.isVisible()
+    assert notch.wave._timer.isActive()
+    notch.close()
+
+
 # ---------------------------------------------------------------------------
 # Drag, clamping, double-click reset & multi-monitor positioning
 # ---------------------------------------------------------------------------

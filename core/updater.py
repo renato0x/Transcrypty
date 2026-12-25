@@ -169,12 +169,16 @@ def download_and_verify(
     _validate_http_url(info.installer_url, "installer")
     _validate_http_url(info.sha256_url, "SHA-256")
 
+    parsed_name = os.path.basename(urllib.parse.urlparse(info.installer_url).path)
+    if parsed_name in (".", ".."):
+        raise ValueError("Invalid installer filename.")
+    filename = parsed_name or f"Transcrypty_Setup_{info.version}.exe"
+    if filename in ("", ".", "..") or "/" in filename or "\\" in filename:
+        raise ValueError("Invalid installer filename.")
+
     open_fn = opener or urllib.request.urlopen
     target_dir = dest_dir or os.path.join(tempfile.gettempdir(), "Transcrypty_Update")
     os.makedirs(target_dir, exist_ok=True)
-
-    parsed_name = os.path.basename(urllib.parse.urlparse(info.installer_url).path)
-    filename = parsed_name or f"Transcrypty_Setup_{info.version}.exe"
     installer_path = os.path.join(target_dir, filename)
 
     sha_req = urllib.request.Request(info.sha256_url, headers={"User-Agent": "Transcrypty"})
