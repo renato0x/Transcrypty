@@ -288,3 +288,23 @@ def test_download_and_verify_rejects_dot_segment_filename(tmp_path, bad_url):
     )
     with pytest.raises(ValueError, match="Invalid installer filename"):
         updater.download_and_verify(info, dest_dir=str(tmp_path))
+
+
+def test_select_platform_asset_windows_macos_linux():
+    assets = [
+        {"name": "Transcrypty_v1.0.0_Setup.exe", "browser_download_url": "https://x/win.exe"},
+        {"name": "Transcrypty_v1.0.0_macOS_arm64.dmg", "browser_download_url": "https://x/arm.dmg"},
+        {"name": "Transcrypty_v1.0.0_macOS_x64.dmg", "browser_download_url": "https://x/x64.dmg"},
+        {"name": "Transcrypty_v1.0.0_Linux_x64.AppImage", "browser_download_url": "https://x/lin.AppImage"},
+        {"name": "Transcrypty_v1.0.0_Linux_x64.tar.gz", "browser_download_url": "https://x/lin.tar.gz"},
+    ]
+    assert updater._select_platform_asset(assets, "win32", "AMD64")[0].endswith(".exe")
+    assert updater._select_platform_asset(assets, "darwin", "arm64")[0].endswith("arm64.dmg")
+    assert updater._select_platform_asset(assets, "darwin", "x86_64")[0].endswith("x64.dmg")
+    assert updater._select_platform_asset(assets, "linux", "x86_64")[0].endswith(".AppImage")
+
+    launched = []
+    updater.launch_installer("/tmp/Transcrypty.dmg", spawner=launched.append, platform_name="darwin")
+    assert launched[-1] == ["open", "/tmp/Transcrypty.dmg"]
+    updater.launch_installer("/tmp/Transcrypty.AppImage", spawner=launched.append, platform_name="linux")
+    assert launched[-1][0] == "xdg-open"

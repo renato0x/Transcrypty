@@ -1,0 +1,181 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller pytest pytest-qt
+
+      - name: Ensure Inno Setup 6
+        run: |
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue) -and -not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup --no-progress -y
+          }
+
+      - name: Run tests
+        run: python -m pytest tests -q
+
+      - name: Build Windows installer
+        shell: cmd
+        run: scripts\build.bat
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: |
+            Transcrypty_v*_Setup.exe
+            Transcrypty_v*_Setup.exe.sha256
+
+  build-macos-arm64:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install system and Python dependencies
+        run: |
+          brew install portaudio || true
+          python3 -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller pytest pytest-qt
+
+      - name: Run tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python3 -m pytest tests -q
+
+      - name: Build macOS ARM64 DMG
+        run: bash scripts/build_macos.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-arm64
+          path: |
+            Transcrypty_v*_macOS_arm64.dmg
+            Transcrypty_v*_macOS_arm64.dmg.sha256
+
+  build-macos-intel:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install system and Python dependencies
+        run: |
+          brew install portaudio || true
+          python3 -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller pytest pytest-qt
+
+      - name: Run tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python3 -m pytest tests -q
+
+      - name: Build macOS Intel DMG
+        run: bash scripts/build_macos.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-x64
+          path: |
+            Transcrypty_v*_macOS_x64.dmg
+            Transcrypty_v*_macOS_x64.dmg.sha256
+
+  build-linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install system and Python dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libportaudio2 \
+            libxcb-cursor0 \
+            libxcb-icccm4 \
+            libxcb-image0 \
+            libxcb-keysyms1 \
+            libxcb-randr0 \
+            libxcb-render-util0 \
+            libxcb-shape0 \
+            libxcb-xinerama0 \
+            libxcb-xkb1 \
+            libxkbcommon-x11-0 \
+            libegl1 \
+            libgl1 \
+            libdbus-1-3 \
+            xvfb \
+            fuse \
+            libfuse2 \
+            curl
+          python3 -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller pytest pytest-qt
+
+      - name: Run tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: xvfb-run -a python3 -m pytest tests -q
+
+      - name: Build Linux AppImage and tarball
+        run: bash scripts/build_linux.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: |
+            Transcrypty_v*_Linux_x64.AppImage
+            Transcrypty_v*_Linux_x64.AppImage.sha256
+            Transcrypty_v*_Linux_x64.tar.gz
+            Transcrypty_v*_Linux_x64.tar.gz.sha256
+
+  publish:
+    needs: [build-windows, build-macos-arm64, build-macos-intel, build-linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Upload assets to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          ls -lh release-assets
+          if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" release-assets/* --repo "${GITHUB_REPOSITORY}" --clobber
+          else
+            gh release create "${TAG}" release-assets/* --repo "${GITHUB_REPOSITORY}" --title "Transcrypty ${TAG#v}" --generate-notes
+          fi

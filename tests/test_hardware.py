@@ -166,13 +166,23 @@ def test_detect_ram_avx2_and_is_64bit_edge_cases(monkeypatch):
 
     # Missing kernel32 windll fallback returns safe defaults without raising
     monkeypatch.setattr(hardware, "ctypes", SimpleNamespace())
+    monkeypatch.setattr(hardware.os.path, "exists", lambda _p: False)
     assert hardware._detect_ram_gb() == 0.0
     assert hardware._detect_avx2() is False
     ok, reasons = hardware.meets_minimum(
-        hardware.HardwareInfo(ram_gb=0.0, logical_cores=4, avx2=False, is_64bit=False, gpu_name="", has_nvidia=False)
+        hardware.HardwareInfo(ram_gb=0.0, logical_cores=4, avx2=False, is_64bit=False, gpu_name="", has_nvidia=False),
+        machine="x86_64",
     )
     assert ok is False
     assert len(reasons) == 3
+
+    # ARM64 systems do not require x86 AVX2
+    ok_arm, reasons_arm = hardware.meets_minimum(
+        hardware.HardwareInfo(ram_gb=8.0, logical_cores=8, avx2=False, is_64bit=True, gpu_name="Apple M3", has_nvidia=False),
+        machine="arm64",
+    )
+    assert ok_arm is True
+    assert reasons_arm == []
 
 
 def test_benchmark_profile_handles_non_positive_duration_and_unload_error(monkeypatch):

@@ -2,8 +2,10 @@
 from dataclasses import dataclass
 import hashlib
 import os
+import platform
 import re
 import subprocess
+import sys
 import tempfile
 import urllib.error
 import urllib.parse
@@ -74,9 +76,67 @@ def parse_sha256_text(text: str, filename: Optional[str] = None) -> str:
     raise ValueError("Ambiguous SHA-256 checksum file without matching filename.")
 
 
+def _select_platform_asset(
+    assets: list[dict],
+    platform_name: Optional[str] = None,
+    machine: Optional[str] = None,
+) -> Optional[tuple[str, str]]:
+    plat = (platform_name or sys.platform).lower()
+    mach = (machine or platform.machine()).lower()
+
+    if plat == "win32":
+        exe_assets = [
+            (str(a.get("name", "")), str(a.get("browser_download_url", "")))
+            for a in assets
+            if str(a.get("name", "")).lower().endswith(".exe") and a.get("browser_download_url")
+        ]
+        if not exe_assets:
+            return None
+        for name, url in exe_assets:
+            low = name.lower()
+            if "setup" in low or "installer" in low:
+                return name, url
+        return exe_assets[0]
+
+    if plat == "darwin":
+        dmg_assets = [
+            (str(a.get("name", "")), str(a.get("browser_download_url", "")))
+            for a in assets
+            if str(a.get("name", "")).lower().endswith(".dmg") and a.get("browser_download_url")
+        ]
+        if not dmg_assets:
+            return None
+        want_tokens = ("arm64", "aarch64") if mach in ("arm64", "aarch64") else ("x64", "x86_64", "intel")
+        for name, url in dmg_assets:
+            low = name.lower()
+            if any(tok in low for tok in want_tokens):
+                return name, url
+        for name, url in dmg_assets:
+            if "universal" in name.lower():
+                return name, url
+        return None
+
+    appimage_assets = [
+        (str(a.get("name", "")), str(a.get("browser_download_url", "")))
+        for a in assets
+        if str(a.get("name", "")).lower().endswith(".appimage") and a.get("browser_download_url")
+    ]
+    if appimage_assets:
+        return appimage_assets[0]
+
+    tar_assets = [
+        (str(a.get("name", "")), str(a.get("browser_download_url", "")))
+        for a in assets
+        if str(a.get("name", "")).lower().endswith(".tar.gz") and a.get("browser_download_url")
+    ]
+    return tar_assets[0] if tar_assets else None
+
+
 def check_latest(
     current_version: str = VERSION,
     opener=None,
+    platform_name: Optional[str] = None,
+    machine: Optional[str] = None,
 ) -> Optional[UpdateInfo]:
     open_fn = opener or urllib.request.urlopen
     req = urllib.request.Request(
@@ -97,22 +157,10 @@ def check_latest(
         return None
 
     assets = data.get("assets") or []
-    exe_assets: list[tuple[str, str]] = []
-    for asset in assets:
-        name = str(asset.get("name", ""))
-        url = str(asset.get("browser_download_url", ""))
-        if name.lower().endswith(".exe") and url:
-            exe_assets.append((name, url))
-
-    if not exe_assets:
+    selected = _select_platform_asset(assets, platform_name=platform_name, machine=machine)
+    if selected is None:
         return None
-
-    installer_name, installer_url = exe_assets[0]
-    for name, url in exe_assets:
-        low = name.lower()
-        if "setup" in low or "installer" in low:
-            installer_name, installer_url = name, url
-            break
+    installer_name, installer_url = selected
 
     sha256_url = ""
     expected_sha_name = f"{installer_name}.sha256".lower()
@@ -231,16 +279,32 @@ def download_and_verify(
     return installer_path
 
 
-def launch_installer(installer_path: str, spawner=None) -> None:
+def launch_installer(
+    installer_path: str,
+    spawner=None,
+    platform_name: Optional[str] = None,
+) -> None:
     spawn_fn = spawner or subprocess.Popen
-    spawn_fn(
-        [
-            installer_path,
-            "/SILENT",
-            "/CLOSEAPPLICATIONS",
-            "/RESTARTAPPLICATIONS",
-        ]
-    )
+    plat = (platform_name or sys.platform).lower()
+    if plat == "win32":
+        spawn_fn(
+            [
+                installer_path,
+                "/SILENT",
+                "/CLOSEAPPLICATIONS",
+                "/RESTARTAPPLICATIONS",
+            ]
+        )
+    elif plat == "darwin":
+        spawn_fn(["open", installer_path])
+    else:
+        if installer_path.lower().endswith(".appimage"):
+            try:
+                os.chmod(installer_path, 0o755)
+            except OSError:
+                pass
+        target_dir = os.path.dirname(os.path.abspath(installer_path))
+        spawn_fn(["xdg-open", target_dir])
 
 
 class UpdateChecker(QObject):

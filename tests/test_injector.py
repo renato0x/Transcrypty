@@ -124,3 +124,62 @@ def test_uipi_sendinput_zero_triggers_clipboard_fallback_and_notice():
     assert full == "Bloqueado!"
     assert clip[-1] == "Bloqueado!"
     assert len(u32.sent_batches) == 1  # No more SendInput calls once locked out
+
+
+def test_linux_injector_backend_wayland_x11_and_fallback():
+    from types import SimpleNamespace
+    from core.injector import _LinuxInjectorBackend
+
+    calls = []
+
+    def fake_run(cmd, **kwargs):
+        calls.append(cmd)
+        if cmd[:2] == ["xdotool", "getactivewindow"]:
+            return SimpleNamespace(returncode=0, stdout="12345\n")
+        return SimpleNamespace(returncode=0, stdout="")
+
+    # Wayland with wtype
+    wl = _LinuxInjectorBackend(
+        runner=fake_run,
+        which=lambda name: "/usr/bin/wtype" if name == "wtype" else None,
+        env={"WAYLAND_DISPLAY": "wayland-0"},
+    )
+    clip = []
+    inj = TextInjector(clipboard_set=clip.append, backend=wl)
+    inj.begin_session()
+    inj.inject("Olá")
+    inj.finish(auto_send=True)
+    assert ["wtype", "--", "Olá"] in calls
+    assert ["wtype", "-k", "Return"] in calls
+
+    # X11 with xdotool
+    calls.clear()
+    x11 = _LinuxInjectorBackend(
+        runner=fake_run,
+        which=lambda name: "/usr/bin/xdotool" if name == "xdotool" else None,
+        env={"DISPLAY": ":0"},
+    )
+    inj_x = TextInjector(clipboard_set=clip.append, backend=x11)
+    inj_x.begin_session()
+    inj_x.inject("Mundo")
+    inj_x.finish(auto_send=True)
+    assert ["xdotool", "type", "--clearmodifiers", "--delay", "0", "--", "Mundo"] in calls
+    assert ["xdotool", "key", "Return"] in calls
+
+    # No display/tools -> falls back cleanly to clipboard + notice
+    notices = []
+    clip2 = []
+    empty_linux = _LinuxInjectorBackend(
+        runner=fake_run,
+        which=lambda _name: None,
+        env={},
+    )
+    inj_fb = TextInjector(
+        clipboard_set=clip2.append,
+        on_copied_notice=lambda: notices.append(True),
+        backend=empty_linux,
+    )
+    inj_fb.begin_session()
+    inj_fb.inject("Sem backend")
+    assert clip2 == ["Sem backend"]
+    assert notices == [True]

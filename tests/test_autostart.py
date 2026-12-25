@@ -114,3 +114,50 @@ def test_is_enabled_rejects_empty_or_whitespace_value():
     reg = FakeWinreg()
     reg.values[(reg.HKEY_CURRENT_USER, autostart.RUN_KEY)] = {autostart.APP_NAME: "   "}
     assert autostart.is_enabled(reg_mod=reg) is False
+
+
+def test_macos_launch_agent_enable_disable(tmp_path):
+    home = str(tmp_path)
+    assert autostart.is_enabled(platform_name="darwin", home_dir=home) is False
+    assert autostart.set_enabled(
+        True,
+        command="/Applications/Transcrypty.app/Contents/MacOS/Transcrypty",
+        platform_name="darwin",
+        home_dir=home,
+    ) is True
+    plist_file = autostart.macos_plist_path(home_dir=home)
+    assert os.path.exists(plist_file)
+    assert autostart.is_enabled(platform_name="darwin", home_dir=home) is True
+
+    import plistlib
+    with open(plist_file, "rb") as f:
+        data = plistlib.load(f)
+    assert data["Label"] == autostart.MACOS_LABEL
+    assert data["RunAtLoad"] is True
+    assert data["ProgramArguments"] == ["/Applications/Transcrypty.app/Contents/MacOS/Transcrypty"]
+
+    assert autostart.set_enabled(False, platform_name="darwin", home_dir=home) is True
+    assert not os.path.exists(plist_file)
+    assert autostart.is_enabled(platform_name="darwin", home_dir=home) is False
+
+
+def test_linux_xdg_autostart_enable_disable(tmp_path):
+    env = {"XDG_CONFIG_HOME": str(tmp_path / "cfg")}
+    assert autostart.is_enabled(platform_name="linux", env=env) is False
+    assert autostart.set_enabled(
+        True,
+        command="/opt/Transcrypty/Transcrypty",
+        platform_name="linux",
+        env=env,
+    ) is True
+    desktop_file = autostart.linux_desktop_path(env=env)
+    assert os.path.exists(desktop_file)
+    assert autostart.is_enabled(platform_name="linux", env=env) is True
+    with open(desktop_file, encoding="utf-8") as f:
+        content = f.read()
+    assert "Exec=/opt/Transcrypty/Transcrypty" in content
+    assert "X-GNOME-Autostart-enabled=true" in content
+
+    assert autostart.set_enabled(False, platform_name="linux", env=env) is True
+    assert not os.path.exists(desktop_file)
+    assert autostart.is_enabled(platform_name="linux", env=env) is False

@@ -2,9 +2,12 @@
 from __future__ import annotations
 
 import ctypes
-import ctypes.wintypes
 import math
+import sys
 from typing import Optional
+
+if sys.platform == "win32":
+    import ctypes.wintypes
 
 from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import (
@@ -15,6 +18,7 @@ from PySide6.QtGui import (
     QPainter,
     QPainterPath,
     QPen,
+    QRegion,
     QScreen,
     QTextCharFormat,
     QTextLayout,
@@ -174,9 +178,15 @@ def build_contour_path(
 
 
 def _make_font(pixel_size: int, weight: QFont.Weight = QFont.Weight.Normal) -> QFont:
-    font = QFont("Segoe UI Variable Text")
+    if sys.platform == "darwin":
+        families = [".AppleSystemUIFont", "SF Pro Text", "Helvetica Neue", "sans-serif"]
+    elif sys.platform == "win32":
+        families = ["Segoe UI Variable Text", "Segoe UI", "sans-serif"]
+    else:
+        families = ["Inter", "Ubuntu", "Cantarell", "Noto Sans", "DejaVu Sans", "sans-serif"]
+    font = QFont(families[0])
     font.setStyleHint(QFont.StyleHint.SansSerif)
-    font.setFamilies(["Segoe UI Variable Text", "Segoe UI", "sans-serif"])
+    font.setFamilies(families)
     font.setPixelSize(pixel_size)
     font.setWeight(weight)
     font.setStyleStrategy(
@@ -189,14 +199,43 @@ def _format_hotkey(hotkey_str: str) -> str:
     if not hotkey_str:
         return "Ctrl + Shift"
     parts = [p.strip() for p in hotkey_str.split("+") if p.strip()]
-    mapping = {
-        "ctrl": "Ctrl",
-        "control": "Ctrl",
-        "shift": "Shift",
-        "alt": "Alt",
-        "win": "Win",
-        "meta": "Win",
-    }
+    if sys.platform == "darwin":
+        mapping = {
+            "ctrl": "Ctrl",
+            "control": "Ctrl",
+            "shift": "Shift",
+            "alt": "Option",
+            "option": "Option",
+            "opt": "Option",
+            "win": "Cmd",
+            "meta": "Cmd",
+            "cmd": "Cmd",
+            "command": "Cmd",
+            "super": "Cmd",
+        }
+    elif sys.platform == "win32":
+        mapping = {
+            "ctrl": "Ctrl",
+            "control": "Ctrl",
+            "shift": "Shift",
+            "alt": "Alt",
+            "win": "Win",
+            "meta": "Win",
+            "cmd": "Win",
+            "super": "Win",
+        }
+    else:
+        mapping = {
+            "ctrl": "Ctrl",
+            "control": "Ctrl",
+            "shift": "Shift",
+            "alt": "Alt",
+            "option": "Alt",
+            "win": "Super",
+            "meta": "Super",
+            "cmd": "Super",
+            "super": "Super",
+        }
     formatted = [mapping.get(p.lower(), p.upper() if len(p) == 1 else p.capitalize()) for p in parts]
     return " + ".join(formatted) if formatted else "Ctrl + Shift"
 
@@ -683,7 +722,21 @@ class NotchWidget(QWidget):
         else:
             return
 
+        self._sync_non_win32_mask()
         self.wave.setGeometry(wx, wy, ww, wh)
+
+    def _sync_non_win32_mask(self) -> None:
+        if sys.platform == "win32":
+            return
+        if self._state == "idle_hidden" and self._h_spring.value <= 2.0:
+            hot = QRectF(CENTER_X - HIDDEN_HOTZONE_W / 2.0, 0.0, HIDDEN_HOTZONE_W, HIDDEN_HOTZONE_H)
+            self.setMask(QRegion(hot.toAlignedRect()))
+            return
+        poly = self.current_path().toFillPolygon().toPolygon()
+        if not poly.isEmpty():
+            self.setMask(QRegion(poly))
+        else:
+            self.clearMask()
 
     def _on_anim_tick(self) -> None:
         dt = 0.016
@@ -757,11 +810,17 @@ class NotchWidget(QWidget):
             return mid, mid
         return min_cx, max_cx
 
+    @staticmethod
+    def _screen_anchor_geo(scr: QScreen):
+        if sys.platform != "win32" and hasattr(scr, "availableGeometry"):
+            return scr.availableGeometry()
+        return scr.geometry()
+
     def reposition(self) -> None:
         scr = self._resolve_target_screen()
         if scr is None:
             return
-        geo = scr.geometry()
+        geo = self._screen_anchor_geo(scr)
         min_cx, max_cx = self._screen_x_bounds(geo)
 
         x_ratio = 0.5
@@ -802,7 +861,7 @@ class NotchWidget(QWidget):
     # Win32 hit-testing & pointer events
     # ------------------------------------------------------------------
     def nativeEvent(self, eventType, message):
-        if eventType in (b"windows_generic_MSG", "windows_generic_MSG"):
+        if sys.platform == "win32" and eventType in (b"windows_generic_MSG", "windows_generic_MSG"):
             try:
                 msg = ctypes.wintypes.MSG.from_address(int(message))
             except Exception:
@@ -867,7 +926,7 @@ class NotchWidget(QWidget):
             if self._drag_moved:
                 scr = self._screen_for_cursor(gp.toPoint())
                 if scr is not None:
-                    geo = scr.geometry()
+                    geo = self._screen_anchor_geo(scr)
                     min_cx, max_cx = self._screen_x_bounds(geo)
                     desired_cx = gp.x() - self._drag_offset_x + WINDOW_W / 2.0
                     clamped_cx = max(min_cx, min(max_cx, desired_cx))
@@ -887,7 +946,7 @@ class NotchWidget(QWidget):
             if was_moved:
                 scr = self._screen_for_cursor(event.globalPosition().toPoint()) or self.screen()
                 if scr is not None:
-                    geo = scr.geometry()
+                    geo = self._screen_anchor_geo(scr)
                     min_cx, max_cx = self._screen_x_bounds(geo)
                     center_x = float(self.x()) + WINDOW_W / 2.0
                     span = max_cx - min_cx

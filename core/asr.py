@@ -2,10 +2,14 @@
 import ctypes
 import locale
 import os
+import subprocess
+import sys
 from dataclasses import dataclass
 from typing import Callable, Optional, Protocol
 
 import numpy as np
+
+from core import paths
 
 PARAKEET_REPO = "istupakov/parakeet-tdt-0.6b-v3-onnx"
 SILERO_REPO = "istupakov/silero-vad-onnx"
@@ -61,6 +65,22 @@ def default_ui_language() -> str:
                 candidates.append(win_tag)
     except Exception:
         pass
+    if sys.platform == "darwin":
+        try:
+            proc = subprocess.run(
+                ["defaults", "read", "-g", "AppleLocale"],
+                capture_output=True,
+                text=True,
+                timeout=3,
+            )
+            if proc.returncode == 0 and proc.stdout.strip():
+                candidates.append(proc.stdout.strip())
+        except Exception:
+            pass
+    for env_key in ("LC_ALL", "LC_MESSAGES", "LANG"):
+        val = os.environ.get(env_key, "").strip()
+        if val and val.upper() not in ("C", "POSIX"):
+            candidates.append(val.split(".")[0])
     try:
         loc_tag = locale.getlocale()[0]
         if loc_tag:
@@ -83,8 +103,7 @@ class Token:
 
 
 def models_root():
-    base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
-    return os.path.join(base, "Transcrypty", "models")
+    return paths.models_dir()
 
 
 def parakeet_dir():

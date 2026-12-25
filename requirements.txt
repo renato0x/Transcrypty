@@ -5,3 +5,7 @@ huggingface_hub>=0.25.0
 tqdm>=4.66.0
 sounddevice>=0.4.6
 numpy>=1.24.0
+pynput>=1.7.7; sys_platform != "win32"
+pyobjc-framework-Quartz>=10.0; sys_platform == "darwin"
+pyobjc-framework-ApplicationServices>=10.0; sys_platform == "darwin"
+pyobjc-framework-Cocoa>=10.0; sys_platform == "darwin"

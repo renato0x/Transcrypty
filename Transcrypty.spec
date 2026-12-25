@@ -1,15 +1,36 @@
 # -*- mode: python ; coding: utf-8 -*-
 
+import os
+import sys
+
 from PyInstaller.utils.hooks import collect_data_files, collect_submodules
+
+from version import VERSION
 
 block_cipher = None
 
-datas = [
-    ('logo.ico', '.'),
-    ('style.qss', '.'),
-] + collect_data_files('onnx_asr')
+datas = [('style.qss', '.')]
+if os.path.exists('logo.ico'):
+    datas.append(('logo.ico', '.'))
+if os.path.exists('logo.png'):
+    datas.append(('logo.png', '.'))
+datas += collect_data_files('onnx_asr')
 
-hiddenimports = collect_submodules('onnx_asr')
+hiddenimports = list(collect_submodules('onnx_asr'))
+if sys.platform == 'darwin':
+    hiddenimports += [
+        'pynput.keyboard._darwin',
+        'pynput.mouse._darwin',
+        'Quartz',
+        'AppKit',
+        'ApplicationServices',
+    ]
+elif sys.platform.startswith('linux'):
+    hiddenimports += [
+        'pynput.keyboard._xorg',
+        'pynput.mouse._xorg',
+        'Xlib',
+    ]
 
 a = Analysis(
     ['transcrypty.py'],
@@ -42,6 +63,12 @@ a = Analysis(
 )
 pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)
 
+exe_icon = None
+if sys.platform == 'win32' and os.path.exists('logo.ico'):
+    exe_icon = 'logo.ico'
+elif sys.platform == 'darwin' and os.path.exists('logo.icns'):
+    exe_icon = 'logo.icns'
+
 exe = EXE(
     pyz,
     a.scripts,
@@ -51,9 +78,9 @@ exe = EXE(
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
-    upx=True,
+    upx=(sys.platform == 'win32'),
     console=False,
-    icon='logo.ico',
+    icon=exe_icon,
 )
 coll = COLLECT(
     exe,
@@ -61,7 +88,24 @@ coll = COLLECT(
     a.zipfiles,
     a.datas,
     strip=False,
-    upx=True,
+    upx=(sys.platform == 'win32'),
     upx_exclude=[],
     name='Transcrypty',
 )
+
+if sys.platform == 'darwin':
+    app = BUNDLE(
+        coll,
+        name='Transcrypty.app',
+        icon='logo.icns' if os.path.exists('logo.icns') else None,
+        bundle_identifier='com.renato0x.transcrypty',
+        info_plist={
+            'LSUIElement': True,
+            'NSMicrophoneUsageDescription': (
+                'Transcrypty needs microphone access to transcribe your speech locally.'
+            ),
+            'CFBundleShortVersionString': VERSION,
+            'CFBundleVersion': VERSION,
+            'NSHighResolutionCapable': True,
+        },
+    )

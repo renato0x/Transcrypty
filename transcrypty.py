@@ -12,7 +12,7 @@ from PySide6.QtCore import QObject, QTimer, Qt
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QMessageBox
 
-from core import autostart, config
+from core import autostart, config, paths
 from core.hotkey import GlobalHotkeyService
 from core.logger import setup_logger
 from core.session import SessionController
@@ -32,16 +32,69 @@ def _resource_path(rel_path: str) -> str:
 
 
 def _ensure_logo() -> Optional[str]:
-    ico_path = _resource_path("logo.ico")
-    if os.path.exists(ico_path):
-        return ico_path
+    preferred = ("logo.ico", "logo.png") if sys.platform == "win32" else ("logo.png", "logo.ico")
+    for name in preferred:
+        path = _resource_path(name)
+        if os.path.exists(path):
+            return path
     try:
         import logo_source
 
         logo_source.main()
     except Exception:
         pass
-    return ico_path if os.path.exists(ico_path) else None
+    for name in preferred:
+        path = _resource_path(name)
+        if os.path.exists(path):
+            return path
+    return None
+
+
+class SingleInstanceLock:
+    """Cross-platform single-instance lock using a Win32 mutex or POSIX flock."""
+
+    def __init__(self) -> None:
+        self._mutex = None
+        self._fd: Optional[int] = None
+
+    def acquire(self) -> bool:
+        if sys.platform == "win32":
+            mutex = ctypes.windll.kernel32.CreateMutexW(None, False, "Local\\Transcrypty")
+            if ctypes.windll.kernel32.GetLastError() == ERROR_ALREADY_EXISTS:
+                ctypes.windll.kernel32.CloseHandle(mutex)
+                return False
+            self._mutex = mutex
+            return True
+        import fcntl
+
+        lock_path = paths.lock_file_path()
+        try:
+            fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self._fd = fd
+            return True
+        except OSError:
+            return False
+
+    def release(self) -> None:
+        if self._mutex is not None:
+            try:
+                ctypes.windll.kernel32.CloseHandle(self._mutex)
+            except Exception:
+                pass
+            self._mutex = None
+        if self._fd is not None:
+            try:
+                import fcntl
+
+                fcntl.flock(self._fd, fcntl.LOCK_UN)
+            except Exception:
+                pass
+            try:
+                os.close(self._fd)
+            except Exception:
+                pass
+            self._fd = None
 
 
 def _handle_exception(exc_type, exc_value, exc_tb) -> None:
@@ -55,7 +108,7 @@ def _handle_exception(exc_type, exc_value, exc_tb) -> None:
     msg.setIcon(QMessageBox.Icon.Critical)
     msg.setWindowTitle("Transcrypty")
     msg.setText("Ocorreu um erro inesperado.")
-    log_path = os.path.join(os.environ.get("APPDATA", ""), "Transcrypty", "logs", "app.log")
+    log_path = os.path.join(paths.logs_dir(), "app.log")
     msg.setInformativeText(f"Detalhes salvos em:\n{log_path}")
     msg.setDetailedText(tb_text)
     msg.exec()
@@ -309,9 +362,8 @@ def main() -> int:
     _logger = setup_logger()
     _logger.info("Transcrypty %s started", VERSION)
 
-    mutex = ctypes.windll.kernel32.CreateMutexW(None, False, "Local\\Transcrypty")
-    if ctypes.windll.kernel32.GetLastError() == ERROR_ALREADY_EXISTS:
-        ctypes.windll.kernel32.CloseHandle(mutex)
+    lock = SingleInstanceLock()
+    if not lock.acquire():
         return 0
 
     sys.excepthook = _handle_exception
@@ -335,8 +387,10 @@ def main() -> int:
     app.aboutToQuit.connect(controller.shutdown)
     controller.start(check_updates=True)
 
-    exit_code = app.exec()
-    ctypes.windll.kernel32.CloseHandle(mutex)
+    try:
+        exit_code = app.exec()
+    finally:
+        lock.release()
     return int(exit_code)
 
 

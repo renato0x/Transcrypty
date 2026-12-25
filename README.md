@@ -11,13 +11,13 @@
 </pre>
 </p>
 
-**Instant, private, offline speech-to-text for Windows.**
+**Meet Transcrypty — private, instant voice typing for Windows, macOS, and Linux.**
 
-Speak once, see text appear live right at your cursor — powered locally on CPU by NVIDIA Parakeet TDT 0.6B v3.
+Hit a shortcut, talk normally, and watch your words appear right where you are typing. Everything runs on your own computer, so your voice stays yours.
 
 [![License: MIT][license-badge]][license-url]
 [![Latest Release][release-badge]][release-url]
-[![Windows 10/11 x64][windows-badge]][release-url]
+[![Platforms: Windows | macOS | Linux][platforms-badge]][release-url]
 
 <br/>
 
@@ -27,98 +27,73 @@ Speak once, see text appear live right at your cursor — powered locally on CPU
 
 ---
 
-## Features
+## What it does
 
-- **Top-flush Notch HUD** — compact top-edge capsule (`#000000`) with a 60 fps audio-reactive wave, smooth spring transitions, drag-along-top positioning (double-click to recenter), and hover status preview without taskbar clutter.
-- **Live Streaming Typing** — types committed words directly into the focused app via Unicode `SendInput`, with foreground window focus-lock and automatic clipboard fallback if focus changes or UIPI blocks input (e.g., elevated windows).
-- **Parakeet TDT 0.6B v3 (int8 CPU)** — fast, fully local inference via `onnx-asr` and ONNX Runtime supporting **25 European languages** with automatic language detection.
-- **Three Input Modes** — **Toggle** (press to start/stop), **Auto** (starts on trigger and stops automatically after configurable speech silence via Silero VAD), and **Push** (hold to talk, release to finish).
-- **Three Performance Profiles** — **Economy** (2 threads, 600 ms), **Balanced** (4 threads, 400 ms), and **Max** (6 threads, 300 ms), with automatic first-run hardware recommendation and RTF benchmark safety fallback.
-- **Global Shortcut (`Ctrl + Shift`)** — works across any app and can be customized from the settings panel.
-- **System Tray & Floating Settings Panel** — toggle modes, language, auto-send (`Enter`), subtle sound cues, idle minimization, microphone selection, performance profile, silence timeout, and Windows startup.
-- **Verified Auto-Updates** — checks GitHub Releases on launch or on demand, verifies installer downloads with SHA-256 checksums before running.
+- **Lives quietly at the top of your screen** — A small dark notch with a gentle wave waits out of the way. Hover to check status, drag it along the top edge, or hide it completely when idle.
+- **Types while you speak** — Words appear live in the notch and settle straight into whatever app you are using. If you switch windows mid-sentence or type into a protected app, Transcrypty pauses and saves everything to your clipboard instead.
+- **Private and offline** — After a one-time speech model download, Transcrypty works without an internet connection. Nothing is sent to the cloud.
+- **Works in 25 European languages** — Speak in Portuguese, English, Spanish, French, German, Italian, and more — language is detected automatically.
+- **Stays in your tray or menu bar** — Open the compact floating panel whenever you want to switch modes, pick your microphone, adjust sensitivity, customize the shortcut, or turn on startup launch.
+- **Built-in update checks** — Check for new releases right from the menu, with SHA-256 verification before installing.
 
-## Quick Start
+## Download & Quick Start
 
-1. Download `Transcrypty_v1.0.0_Setup.exe` from [Releases][release-url].
-2. Run the installer (per-user install in `%LOCALAPPDATA%\Transcrypty` — no admin rights required).
-   - During setup, you can review detected hardware, choose a performance profile, enable **Start with Windows**, and optionally disable Windows' built-in `Ctrl+Shift` keyboard layout toggle.
-3. Launch Transcrypty and press <kbd>Ctrl</kbd> + <kbd>Shift</kbd>.
-   - On first use, the Parakeet TDT 0.6B v3 (~660 MB) and Silero VAD models are downloaded once into `%LOCALAPPDATA%\Transcrypty\models\`.
-4. Speak naturally — words stream directly to your cursor. Press <kbd>Ctrl</kbd> + <kbd>Shift</kbd> again (or pause in **Auto** mode, or release in **Push** mode) to finalize.
+Pick the package for your computer from [Releases][release-url]:
 
-> **Note on `Ctrl + Shift` on Windows:** Windows uses `Ctrl + Shift` by default to switch keyboard layouts when multiple layouts are enabled. You can disable that Windows shortcut directly during installation, or pick a different global hotkey anytime inside **Settings → Advanced → Hotkey**.
+| Platform | File | Notes |
+|----------|------|-------|
+| **Windows 10/11 (64-bit)** | `Transcrypty_v1.0.0_Setup.exe` | Per-user installer, no admin rights needed. |
+| **macOS (Apple Silicon)** | `Transcrypty_v1.0.0_macOS_arm64.dmg` | Drag Transcrypty into Applications. |
+| **macOS (Intel)** | `Transcrypty_v1.0.0_macOS_x64.dmg` | Drag Transcrypty into Applications. |
+| **Linux (x64)** | `Transcrypty_v1.0.0_Linux_x64.AppImage` or `.tar.gz` | Make the AppImage executable and run it. |
 
-## Modes & Performance Profiles
+1. Launch Transcrypty and look for the small notch at the top of your screen and its icon in your system tray / menu bar.
+2. Press <kbd>Ctrl</kbd> + <kbd>Shift</kbd>. On first use, Transcrypty downloads the speech model once (~660 MB) right inside the notch.
+3. Start speaking — your words type straight into your cursor.
 
-### Input Modes
+### Platform tips
 
-| Mode | Behavior |
-|------|----------|
-| **Toggle** | Press hotkey once to start listening; press again to finalize. |
-| **Auto** | Press hotkey to start; Silero VAD stops automatically after configurable silence (800–3000 ms). |
-| **Push** | Hold hotkey while speaking; release to finalize. |
+- **Windows:** When multiple keyboard layouts are installed, Windows also uses <kbd>Ctrl</kbd> + <kbd>Shift</kbd> to switch languages. The installer can turn that off for you, or you can pick another shortcut in **Settings → Advanced → Shortcut**. Because this is an unsigned open-source release, Windows SmartScreen may show a warning on first launch — verify the `.sha256` checksum if you like, then click **More info → Run anyway**.
+- **macOS:** Grant **Microphone** and **Accessibility** permissions when prompted (System Settings → Privacy & Security) so global shortcuts and live typing work across apps. Because the app is unsigned, right-click → **Open** the first time you launch it (or clear quarantine if Gatekeeper blocks it).
+- **Linux:** Global shortcuts work out of the box on X11 and XWayland. For live typing on Wayland, install `wtype` (or `ydotool`); on X11, installing `xdotool` gives the smoothest results. If none are available, Transcrypty automatically copies your text to the clipboard.
 
-### Performance Profiles
+## Modes & Performance
 
-| Profile | Threads | Streaming Step | Target Hardware |
-|---------|---------|----------------|-----------------|
-| **Economy** | 2 | 600 ms | `<= 4` logical cores or `< 8 GB` RAM |
-| **Balanced** | 4 | 400 ms | Everyday 6–8 core laptops & desktops |
-| **Max** | 6 | 300 ms | `>= 10` logical cores and `>= 16 GB` RAM |
+You can change modes anytime from the tray/menu bar panel:
+
+| Mode | How it feels |
+|------|--------------|
+| **Toggle** | Tap the shortcut to start, tap again to finish. |
+| **Auto** | Tap to start, talk, and pause — Transcrypty finishes automatically after a short silence (adjustable). |
+| **Push** | Hold the shortcut while speaking and release when you are done. |
+
+Transcrypty also picks a comfortable performance preset for your machine (**Economy**, **Balanced**, or **Max**) so it feels responsive without getting in the way of your other apps. You can switch presets anytime in **Settings → Advanced**.
 
 ## Supported Languages
 
-Parakeet TDT 0.6B v3 automatically detects spoken speech across 25 European languages (`Auto` recommended):
+Auto-detected out of the box:
 
-`bg` Bulgarian · `cs` Czech · `da` Danish · `de` German · `el` Greek · `en` English · `es` Spanish · `et` Estonian · `fi` Finnish · `fr` French · `hr` Croatian · `hu` Hungarian · `it` Italian · `lt` Lithuanian · `lv` Latvian · `mt` Maltese · `nl` Dutch · `pl` Polish · `pt` Portuguese · `ro` Romanian · `ru` Russian · `sk` Slovak · `sl` Slovenian · `sv` Swedish · `uk` Ukrainian
-
-## System Requirements
-
-- **OS:** Windows 10 / 11 (64-bit)
-- **CPU:** x86-64 processor with **AVX2** support
-- **RAM:** 4 GB minimum (8 GB+ recommended)
-- **Disk:** ~1 GB free space for the app and downloaded ONNX models
-
-## Windows SmartScreen Notice
-
-Transcrypty 1.0 binaries and installers are **unsigned open-source builds** distributed under the MIT License (no commercial Authenticode code-signing certificate is included in 1.0). Because the installer is unsigned, Windows Defender SmartScreen may display *"Windows protected your PC"* on first run.
-
-If you downloaded the installer from the official [GitHub Releases][release-url] page, you can inspect the published `.sha256` checksum, click **More info** → **Run anyway**, or build the executable and installer directly from source below.
+Bulgarian · Czech · Danish · German · Greek · English · Spanish · Estonian · Finnish · French · Croatian · Hungarian · Italian · Lithuanian · Latvian · Maltese · Dutch · Polish · Portuguese · Romanian · Russian · Slovak · Slovenian · Swedish · Ukrainian
 
 ## Building from Source
 
-**Prerequisites:**
-- Windows 10/11 (64-bit)
-- Python 3.14+
-- [Inno Setup 6][inno-url] (required to build `Transcrypty_v1.0.0_Setup.exe`)
+Requires Python 3.12+ (3.14 supported on Windows):
 
-```bat
+```bash
 pip install -r requirements.txt pyinstaller
-scripts\build.bat
 ```
 
-`scripts\build.bat` regenerates the icon/installer bitmaps (`logo_source.py`), packages `dist\Transcrypty\Transcrypty.exe` via `pyinstaller Transcrypty.spec`, locates `ISCC.exe`, and compiles `Transcrypty_v1.0.0_Setup.exe`.
+- **Windows** (requires Inno Setup 6): `scripts\build.bat`
+- **macOS**: `bash scripts/build_macos.sh`
+- **Linux**: `bash scripts/build_linux.sh`
 
-## Tech Stack
+## Credits & License
 
-| Component | Technology |
-|-----------|-----------|
-| Speech Recognition | [NVIDIA Parakeet TDT 0.6B v3][parakeet-url] (int8 CPU) via [onnx-asr][onnx-asr-url] & [ONNX Runtime][onnxruntime-url] |
-| Voice Activity Detection | [Silero VAD][silero-url] (ONNX) |
-| UI & Graphics | [PySide6][pyside6-url] (Qt 6) |
-| Audio Capture | [sounddevice][sounddevice-url] |
-| Text Injection | Win32 Unicode `SendInput` + Clipboard fallback |
-| Packaging & Installer | [PyInstaller][pyinstaller-url] + [Inno Setup][inno-url] |
+- Speech recognition powered by [NVIDIA Parakeet TDT 0.6B v3][parakeet-url] (CC-BY-4.0) running locally through [onnx-asr][onnx-asr-url] and [ONNX Runtime][onnxruntime-url].
+- Voice activity detection powered by [Silero VAD][silero-url] (MIT).
+- Desktop interface built with [PySide6][pyside6-url] (Qt 6) and [sounddevice][sounddevice-url].
 
-## Model Attribution
-
-- **ASR Model:** **NVIDIA Parakeet TDT 0.6B v3** (`istupakov/parakeet-tdt-0.6b-v3-onnx`), licensed under [CC-BY-4.0][cc-by-4-url], running locally via [onnx-asr][onnx-asr-url].
-- **VAD Model:** Silero VAD (`istupakov/silero-vad-onnx`), licensed under the MIT License.
-
-## License
-
-Distributed under the MIT License. See [`LICENSE`][license-url] for details.
+Released under the [MIT License][license-url] — free and open source.
 
 ---
 
@@ -131,7 +106,7 @@ Distributed under the MIT License. See [`LICENSE`][license-url] for details.
 <!-- Badges -->
 [license-badge]: https://img.shields.io/github/license/renato0x/Transcrypty?style=flat-square&color=blue
 [release-badge]: https://img.shields.io/github/v/release/renato0x/Transcrypty?style=flat-square
-[windows-badge]: https://img.shields.io/badge/Windows-10%20%7C%2011%20x64-blue?style=flat-square&logo=windows&logoColor=white
+[platforms-badge]: https://img.shields.io/badge/Windows%20%7C%20macOS%20%7C%20Linux-x64%20%26%20arm64-2ea44f?style=flat-square
 
 <!-- Links -->
 [license-url]: https://github.com/renato0x/Transcrypty/blob/master/LICENSE
@@ -143,6 +118,3 @@ Distributed under the MIT License. See [`LICENSE`][license-url] for details.
 [silero-url]: https://github.com/snakers4/silero-vad
 [pyside6-url]: https://doc.qt.io/qtforpython-6/
 [sounddevice-url]: https://python-sounddevice.readthedocs.io/
-[pyinstaller-url]: https://pyinstaller.org/
-[inno-url]: https://jrsoftware.org/isinfo.php
-[cc-by-4-url]: https://creativecommons.org/licenses/by/4.0/

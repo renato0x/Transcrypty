@@ -1,6 +1,7 @@
 """Floating obsidian-dark settings panel and About dialog for Transcrypty."""
 from __future__ import annotations
 
+import sys
 from typing import Callable, Optional
 
 from PySide6.QtCore import (
@@ -116,9 +117,15 @@ _STANDALONE_KEYS = frozenset(
 
 
 def _make_font(pixel_size: int, weight: QFont.Weight = QFont.Weight.Normal) -> QFont:
-    font = QFont("Segoe UI Variable Text")
+    if sys.platform == "darwin":
+        families = [".AppleSystemUIFont", "SF Pro Text", "Helvetica Neue", "sans-serif"]
+    elif sys.platform == "win32":
+        families = ["Segoe UI Variable Text", "Segoe UI", "sans-serif"]
+    else:
+        families = ["Inter", "Ubuntu", "Cantarell", "Noto Sans", "DejaVu Sans", "sans-serif"]
+    font = QFont(families[0])
     font.setStyleHint(QFont.StyleHint.SansSerif)
-    font.setFamilies(["Segoe UI Variable Text", "Segoe UI", "sans-serif"])
+    font.setFamilies(families)
     font.setPixelSize(pixel_size)
     font.setWeight(weight)
     font.setStyleStrategy(
@@ -127,14 +134,34 @@ def _make_font(pixel_size: int, weight: QFont.Weight = QFont.Weight.Normal) -> Q
     return font
 
 
+def _autostart_label() -> str:
+    if sys.platform == "win32":
+        return "Iniciar com o Windows"
+    if sys.platform == "darwin":
+        return "Iniciar com o macOS"
+    return "Iniciar com o sistema"
+
+
 def format_hotkey_label(hotkey_str: str) -> str:
     parts = [p.strip().lower() for p in (hotkey_str or "").split("+") if p.strip()]
     if not parts:
         return "Ctrl + Shift"
+    tokens = dict(_DISPLAY_TOKENS)
+    if sys.platform == "darwin":
+        tokens["win"] = "Cmd"
+        tokens["meta"] = "Cmd"
+        tokens["cmd"] = "Cmd"
+        tokens["command"] = "Cmd"
+        tokens["alt"] = "Option"
+        tokens["option"] = "Option"
+    elif sys.platform != "win32":
+        tokens["win"] = "Super"
+        tokens["meta"] = "Super"
+        tokens["super"] = "Super"
     out = []
     for part in parts:
-        if part in _DISPLAY_TOKENS:
-            out.append(_DISPLAY_TOKENS[part])
+        if part in tokens:
+            out.append(tokens[part])
         elif part.startswith("f") and part[1:].isdigit():
             out.append(part.upper())
         elif len(part) == 1:
@@ -927,7 +954,7 @@ class SettingsPanel(QWidget):
             bool(self._cfg.get("autostart", False)), self.advanced_container
         )
         self.autostart_switch.toggled.connect(self._on_autostart_toggled)
-        adv_layout.addLayout(self._make_switch_row("Iniciar com o Windows", self.autostart_switch))
+        adv_layout.addLayout(self._make_switch_row(_autostart_label(), self.autostart_switch))
 
         # Silence (Auto mode)
         sil_block = QVBoxLayout()

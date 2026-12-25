@@ -5,8 +5,9 @@ import os
 import platform
 import struct
 import subprocess
+import sys
 import time
-from typing import Callable
+from typing import Callable, Optional
 
 import numpy as np
 
@@ -50,11 +51,27 @@ class _MEMORYSTATUSEX(ctypes.Structure):
 
 def _detect_ram_gb() -> float:
     try:
-        if hasattr(ctypes, "windll") and hasattr(ctypes.windll, "kernel32"):
+        if sys.platform == "win32" and hasattr(ctypes, "windll") and hasattr(ctypes.windll, "kernel32"):
             stat = _MEMORYSTATUSEX()
             stat.dwLength = ctypes.sizeof(_MEMORYSTATUSEX)
             if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(stat)):
                 return round(stat.ullTotalPhys / (1024 ** 3), 2)
+        if sys.platform == "darwin":
+            proc = subprocess.run(
+                ["sysctl", "-n", "hw.memsize"],
+                capture_output=True,
+                text=True,
+                timeout=3,
+            )
+            if proc.returncode == 0 and proc.stdout.strip().isdigit():
+                return round(int(proc.stdout.strip()) / (1024 ** 3), 2)
+        if os.path.exists("/proc/meminfo"):
+            with open("/proc/meminfo", encoding="utf-8") as f:
+                for line in f:
+                    if line.startswith("MemTotal:"):
+                        parts = line.split()
+                        if len(parts) >= 2 and parts[1].isdigit():
+                            return round(int(parts[1]) / (1024 ** 2), 2)
     except Exception:
         pass
     return 0.0
@@ -74,9 +91,26 @@ def _detect_is_64bit() -> bool:
 
 
 def _detect_avx2() -> bool:
+    machine = platform.machine().lower()
+    if machine in {"arm64", "aarch64"}:
+        return True
     try:
-        if hasattr(ctypes, "windll") and hasattr(ctypes.windll, "kernel32"):
+        if sys.platform == "win32" and hasattr(ctypes, "windll") and hasattr(ctypes.windll, "kernel32"):
             return bool(ctypes.windll.kernel32.IsProcessorFeaturePresent(_PF_AVX2_INSTRUCTIONS_AVAILABLE))
+        if sys.platform == "darwin":
+            proc = subprocess.run(
+                ["sysctl", "-n", "machdep.cpu.leaf7_features"],
+                capture_output=True,
+                text=True,
+                timeout=3,
+            )
+            if proc.returncode == 0:
+                return "AVX2" in proc.stdout.upper().split()
+        if os.path.exists("/proc/cpuinfo"):
+            with open("/proc/cpuinfo", encoding="utf-8") as f:
+                for line in f:
+                    if line.startswith("flags"):
+                        return "avx2" in line.lower().split()
     except Exception:
         pass
     return False
@@ -97,27 +131,64 @@ def _query_gpu_wmi() -> list[str] | None:
 
 
 def _detect_gpu() -> tuple[str, bool]:
-    names = _query_gpu_wmi()
-    if names is None:
+    names: list[str] = []
+    if sys.platform == "win32":
+        wmi_names = _query_gpu_wmi()
+        if wmi_names is not None:
+            names = wmi_names
+        else:
+            try:
+                creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                proc = subprocess.run(
+                    [
+                        "powershell",
+                        "-NoProfile",
+                        "-NonInteractive",
+                        "-Command",
+                        "Get-CimInstance Win32_VideoController | Select-Object -ExpandProperty Name",
+                    ],
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                    creationflags=creationflags,
+                )
+                if proc.returncode == 0 and proc.stdout:
+                    names = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+            except Exception:
+                names = []
+    elif sys.platform == "darwin":
         try:
-            creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
             proc = subprocess.run(
-                [
-                    "powershell",
-                    "-NoProfile",
-                    "-NonInteractive",
-                    "-Command",
-                    "Get-CimInstance Win32_VideoController | Select-Object -ExpandProperty Name",
-                ],
+                ["system_profiler", "SPDisplaysDataType"],
                 capture_output=True,
                 text=True,
-                timeout=5,
-                creationflags=creationflags,
+                timeout=6,
             )
             if proc.returncode == 0 and proc.stdout:
-                names = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
-            else:
-                names = []
+                for line in proc.stdout.splitlines():
+                    stripped = line.strip()
+                    if stripped.startswith("Chipset Model:"):
+                        val = stripped.split(":", 1)[1].strip()
+                        if val:
+                            names.append(val)
+        except Exception:
+            names = []
+    else:
+        try:
+            proc = subprocess.run(
+                ["lspci"],
+                capture_output=True,
+                text=True,
+                timeout=4,
+            )
+            if proc.returncode == 0 and proc.stdout:
+                for line in proc.stdout.splitlines():
+                    low = line.lower()
+                    if any(tag in low for tag in ("vga compatible", "3d controller", "display controller")):
+                        parts = line.split(":", 2)
+                        val = parts[-1].strip() if parts else line.strip()
+                        if val:
+                            names.append(val)
         except Exception:
             names = []
 
@@ -147,11 +218,12 @@ def recommend_profile(hw: HardwareInfo) -> str:
     return "balanced"
 
 
-def meets_minimum(hw: HardwareInfo) -> tuple[bool, list[str]]:
+def meets_minimum(hw: HardwareInfo, machine: Optional[str] = None) -> tuple[bool, list[str]]:
     reasons: list[str] = []
+    mach = (machine or platform.machine()).lower()
     if not hw.is_64bit:
-        reasons.append("64-bit Windows is required.")
-    if not hw.avx2:
+        reasons.append("A 64-bit operating system is required.")
+    if mach not in {"arm64", "aarch64"} and not hw.avx2:
         reasons.append("CPU AVX2 instructions are required.")
     if hw.ram_gb < 4.0:
         reasons.append("At least 4 GB of RAM is required.")

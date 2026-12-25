@@ -73,6 +73,13 @@ if %errorlevel% neq 0 (
 echo Done.
 echo.
 
+echo Generating SHA-256 checksum...
+powershell -NoProfile -Command "$h = (Get-FileHash -Algorithm SHA256 'Transcrypty_v%VER%_Setup.exe').Hash.ToLower(); \"$h  Transcrypty_v%VER%_Setup.exe\" | Set-Content -NoNewline -Encoding ascii 'Transcrypty_v%VER%_Setup.exe.sha256'"
+if %errorlevel% neq 0 (
+    echo ERROR: SHA-256 generation failed with code %errorlevel%
+    exit /b %errorlevel%
+)
+
 echo ============================================
 echo  SUCCESS: Transcrypty_v%VER%_Setup.exe
 echo ============================================

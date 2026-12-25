@@ -1,12 +1,17 @@
 """Global low-level keyboard hook and deterministic hotkey state machine."""
 import ctypes
-from ctypes import wintypes
 import queue
+import sys
 import threading
 import time
 from typing import Callable, Optional
 
 from PySide6.QtCore import QObject, QTimer, Signal
+
+if sys.platform == "win32":
+    from ctypes import wintypes
+else:
+    wintypes = None  # type: ignore
 
 WH_KEYBOARD_LL = 13
 
@@ -53,11 +58,15 @@ _MOD_TOKENS = {
     "menu": VK_MENU,
     "lalt": VK_MENU,
     "ralt": VK_MENU,
+    "option": VK_MENU,
+    "opt": VK_MENU,
     "win": VK_LWIN,
     "lwin": VK_LWIN,
     "rwin": VK_LWIN,
     "super": VK_LWIN,
     "meta": VK_LWIN,
+    "cmd": VK_LWIN,
+    "command": VK_LWIN,
 }
 
 _NAMED_KEYS = {
@@ -108,17 +117,21 @@ _NAMED_KEYS = {
 
 ULONG_PTR = ctypes.c_size_t
 LRESULT = ctypes.c_ssize_t
-HOOKPROC = ctypes.WINFUNCTYPE(LRESULT, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM)
 
+if sys.platform == "win32":
+    HOOKPROC = ctypes.WINFUNCTYPE(LRESULT, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM)
 
-class KBDLLHOOKSTRUCT(ctypes.Structure):
-    _fields_ = [
-        ("vkCode", wintypes.DWORD),
-        ("scanCode", wintypes.DWORD),
-        ("flags", wintypes.DWORD),
-        ("time", wintypes.DWORD),
-        ("dwExtraInfo", ULONG_PTR),
-    ]
+    class KBDLLHOOKSTRUCT(ctypes.Structure):
+        _fields_ = [
+            ("vkCode", wintypes.DWORD),
+            ("scanCode", wintypes.DWORD),
+            ("flags", wintypes.DWORD),
+            ("time", wintypes.DWORD),
+            ("dwExtraInfo", ULONG_PTR),
+        ]
+else:
+    HOOKPROC = None
+    KBDLLHOOKSTRUCT = None
 
 
 def normalize_vk(vk: int) -> int:
@@ -331,8 +344,60 @@ def _default_kernel32():
     return dll
 
 
+def _is_macos_accessibility_trusted() -> bool:
+    if sys.platform != "darwin":
+        return True
+    try:
+        lib = ctypes.cdll.LoadLibrary(
+            "/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices"
+        )
+        fn = lib.AXIsProcessTrusted
+        fn.restype = ctypes.c_bool
+        return bool(fn())
+    except Exception:
+        return True
+
+
+def _pynput_key_to_vk(key) -> Optional[int]:
+    """Map a pynput Key/KeyCode object to the generic VK code used by HotkeyStateMachine."""
+    char = getattr(key, "char", None)
+    if isinstance(char, str) and len(char) == 1:
+        vk = _parse_key_token(char)
+        if vk is not None:
+            return vk
+    raw_vk = getattr(key, "vk", None)
+    if isinstance(raw_vk, int) and not isinstance(raw_vk, bool):
+        return normalize_vk(raw_vk)
+    name = getattr(key, "name", None)
+    if isinstance(name, str):
+        low = name.lower()
+        aliases = {
+            "ctrl": VK_CONTROL,
+            "ctrl_l": VK_CONTROL,
+            "ctrl_r": VK_CONTROL,
+            "shift": VK_SHIFT,
+            "shift_l": VK_SHIFT,
+            "shift_r": VK_SHIFT,
+            "alt": VK_MENU,
+            "alt_l": VK_MENU,
+            "alt_r": VK_MENU,
+            "alt_gr": VK_MENU,
+            "cmd": VK_LWIN,
+            "cmd_l": VK_LWIN,
+            "cmd_r": VK_LWIN,
+            "caps_lock": 0x14,
+            "page_up": 0x21,
+            "page_down": 0x22,
+            "print_screen": 0x2C,
+        }
+        if low in aliases:
+            return aliases[low]
+        return _parse_key_token(low)
+    return None
+
+
 class GlobalHotkeyService(QObject):
-    """Low-level WH_KEYBOARD_LL service feeding a Qt-thread HotkeyStateMachine."""
+    """Cross-platform global hotkey service feeding a Qt-thread HotkeyStateMachine."""
 
     tap_triggered = Signal()
     push_started = Signal()
@@ -348,8 +413,15 @@ class GlobalHotkeyService(QObject):
         parent: Optional[QObject] = None,
     ):
         super().__init__(parent)
-        self._user32 = user32 if user32 is not None else _default_user32()
-        self._kernel32 = kernel32 if kernel32 is not None else _default_kernel32()
+        self._explicit_win32 = user32 is not None or kernel32 is not None
+        self._use_win32 = self._explicit_win32 or sys.platform == "win32"
+        if self._use_win32:
+            self._user32 = user32 if user32 is not None else _default_user32()
+            self._kernel32 = kernel32 if kernel32 is not None else _default_kernel32()
+        else:
+            self._user32 = None
+            self._kernel32 = None
+        self._posix_listener = None
         self._queue: queue.SimpleQueue = queue.SimpleQueue()
         self._suspended = False
 
@@ -368,7 +440,7 @@ class GlobalHotkeyService(QObject):
         self._thread: Optional[threading.Thread] = None
         self._thread_id: Optional[int] = None
         self._hhook = None
-        self._hook_proc: Optional[HOOKPROC] = None
+        self._hook_proc = None
         self._ready_event = threading.Event()
         self._start_error: Optional[str] = None
         self._running = False
@@ -381,6 +453,9 @@ class GlobalHotkeyService(QObject):
         self._ready_event.clear()
         self._start_error = None
         self._running = True
+
+        if not self._use_win32:
+            return self._start_posix_listener()
 
         self._thread = threading.Thread(target=self._hook_thread, daemon=True)
         self._thread.start()
@@ -400,11 +475,52 @@ class GlobalHotkeyService(QObject):
         self._timer.start()
         return True
 
+    def _start_posix_listener(self) -> bool:
+        if sys.platform == "darwin" and not _is_macos_accessibility_trusted():
+            self._running = False
+            self.hook_error.emit(
+                "Ative Acessibilidade nas Configurações do Sistema para atalhos globais"
+            )
+            return False
+        try:
+            from pynput import keyboard as pynput_kb
+
+            def _on_press(key):
+                vk = _pynput_key_to_vk(key)
+                if vk is not None:
+                    self._queue.put((vk, True, time.monotonic() * 1000.0))
+
+            def _on_release(key):
+                vk = _pynput_key_to_vk(key)
+                if vk is not None:
+                    self._queue.put((vk, False, time.monotonic() * 1000.0))
+
+            listener = pynput_kb.Listener(on_press=_on_press, on_release=_on_release)
+            listener.daemon = True
+            listener.start()
+            self._posix_listener = listener
+            self._timer.start()
+            return True
+        except Exception:
+            self._running = False
+            if sys.platform == "darwin":
+                msg = "Ative Acessibilidade nas Configurações do Sistema para atalhos globais"
+            else:
+                msg = "Atalho global indisponível nesta sessão (use X11 ou XWayland)"
+            self.hook_error.emit(msg)
+            return False
+
     def stop(self) -> None:
         self._timer.stop()
         self._running = False
+        if self._posix_listener is not None:
+            try:
+                self._posix_listener.stop()
+            except Exception:
+                pass
+            self._posix_listener = None
         tid = self._thread_id
-        if tid is not None:
+        if tid is not None and self._user32 is not None:
             try:
                 self._user32.PostThreadMessageW(tid, WM_QUIT, 0, 0)
             except Exception:
