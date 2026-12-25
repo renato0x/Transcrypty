@@ -47,7 +47,25 @@ echo.
 
 REM Step 4: Inno Setup
 echo [4/4] Running Inno Setup...
-iscc /DMyAppVersion="%VER%" setup.iss
+set "ISCC_EXE="
+for /f "delims=" %%i in ('where iscc 2^>nul') do (
+    if not defined ISCC_EXE set "ISCC_EXE=%%i"
+)
+if not defined ISCC_EXE if exist "%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe" (
+    set "ISCC_EXE=%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe"
+)
+if not defined ISCC_EXE if exist "%ProgramFiles(x86)%\Inno Setup 6\ISCC.exe" (
+    set "ISCC_EXE=%ProgramFiles(x86)%\Inno Setup 6\ISCC.exe"
+)
+if not defined ISCC_EXE if exist "%ProgramFiles%\Inno Setup 6\ISCC.exe" (
+    set "ISCC_EXE=%ProgramFiles%\Inno Setup 6\ISCC.exe"
+)
+if not defined ISCC_EXE (
+    echo ERROR: ISCC.exe not found in PATH or standard Inno Setup 6 directories.
+    exit /b 1
+)
+echo Using Inno Setup compiler: "%ISCC_EXE%"
+"%ISCC_EXE%" /DMyAppVersion="%VER%" setup.iss
 if %errorlevel% neq 0 (
     echo ERROR: Inno Setup failed with code %errorlevel%
     exit /b %errorlevel%

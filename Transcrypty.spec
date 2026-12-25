@@ -1,18 +1,28 @@
 # -*- mode: python ; coding: utf-8 -*-
 
+from PyInstaller.utils.hooks import collect_data_files, collect_submodules
+
 block_cipher = None
+
+datas = [
+    ('logo.ico', '.'),
+    ('style.qss', '.'),
+] + collect_data_files('onnx_asr')
+
+hiddenimports = collect_submodules('onnx_asr')
 
 a = Analysis(
     ['transcrypty.py'],
     pathex=[],
     binaries=[],
-    datas=[('logo.ico', '.'), ('style.qss', '.')],
-    hiddenimports=[],
+    datas=datas,
+    hiddenimports=hiddenimports,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
     excludes=[
         'tkinter',
+        'PyQt6',
         'torch',
         'transformers',
         'scipy',
