@@ -256,6 +256,9 @@ def test_large_timestamp_shift_and_midword_subword_do_not_duplicate():
     # Reproduces real Parakeet behavior: +0.32s timestamp drift across windows
     # and mid-word subword splits (" trans" + "cript") at the stability cutoff.
     class DriftEngine:
+        def __init__(self):
+            self.passes = 0
+
         def load(self):
             pass
 
@@ -263,6 +266,7 @@ def test_large_timestamp_shift_and_midword_subword_do_not_duplicate():
             pass
 
         def recognize(self, audio):
+            self.passes += 1
             dur = len(audio) / 16000.0
             if dur < 1.3:
                 return [
@@ -291,8 +295,9 @@ def test_large_timestamp_shift_and_midword_subword_do_not_duplicate():
             ]
 
     committed = []
+    engine = DriftEngine()
     sess = StreamingSession(
-        engine=DriftEngine(),
+        engine=engine,
         vad=None,
         step_ms=25,
         stability_margin_s=0.5,
@@ -300,19 +305,22 @@ def test_large_timestamp_shift_and_midword_subword_do_not_duplicate():
     )
     sess.start()
     sess.feed(_speech_chunk(1.15))
-    deadline = time.monotonic() + 1.0
-    while len(committed) == 0 and time.monotonic() < deadline:
-        sess.feed(_speech_chunk(0.05))
-        time.sleep(0.05)
-    # Wait up to 1s so slower CI runners finish both agreement passes.
-    deadline = time.monotonic() + 1.0
+    deadline = time.monotonic() + 1.5
+    while engine.passes < 1 and time.monotonic() < deadline:
+        time.sleep(0.02)
+    sess.feed(_speech_chunk(0.05))
+    # Wait up to 1.5s for the worker to finish both agreement passes (no extra audio fed).
+    deadline = time.monotonic() + 1.5
     while "".join(committed) != "transcrição" and time.monotonic() < deadline:
-        time.sleep(0.04)
-    # At ~1.20s+ (cutoff >= 0.70s), "transcrição" commits as whole word; " inst" waits
+        time.sleep(0.03)
+    # At 1.20s (cutoff 0.70s), "transcrição" commits as whole word; " inst" (> 0.70) waits
     assert "".join(committed) == "transcrição"
 
+    prev_passes = engine.passes
     sess.feed(_speech_chunk(0.5))
-    time.sleep(0.15)
+    deadline = time.monotonic() + 1.5
+    while engine.passes <= prev_passes and time.monotonic() < deadline:
+        time.sleep(0.03)
     # Even with +0.32s drift on "ção", must not duplicate "ção"; must not commit " inst" mid-word
     assert "".join(committed) == "transcrição"
 
