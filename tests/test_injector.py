@@ -1,9 +1,12 @@
 import ctypes
 import sys
 
+import pytest
+
 from core.injector import INPUT, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, VK_RETURN, TextInjector
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Win32 LLP64 INPUT struct size")
 def test_win32_input_struct_size_on_x64():
     if sys.maxsize > 2**32:
         assert ctypes.sizeof(INPUT) == 40

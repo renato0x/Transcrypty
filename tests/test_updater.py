@@ -75,7 +75,7 @@ def test_check_latest_returns_update_info_with_exe_and_sha256():
         assert req.full_url == updater.GITHUB_API
         return FakeResponse(json.dumps(payload).encode("utf-8"))
 
-    info = updater.check_latest(current_version="0.2", opener=fake_opener)
+    info = updater.check_latest(current_version="0.2", opener=fake_opener, platform_name="win32")
     assert info == updater.UpdateInfo(
         version="1.0.0",
         installer_url="https://example.test/Transcrypty_Setup_1.0.0.exe",
@@ -162,7 +162,11 @@ def test_launch_installer_passes_silent_restart_flags():
     def fake_spawner(args, **kwargs):
         launched.append((args, kwargs))
 
-    updater.launch_installer("C:\\Temp\\Transcrypty_Setup_1.0.0.exe", spawner=fake_spawner)
+    updater.launch_installer(
+        "C:\\Temp\\Transcrypty_Setup_1.0.0.exe",
+        spawner=fake_spawner,
+        platform_name="win32",
+    )
     assert launched == [
         (
             [

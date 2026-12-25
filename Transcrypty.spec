@@ -3,6 +3,10 @@
 import os
 import sys
 
+_spec_dir = globals().get('SPECPATH') or os.getcwd()
+if _spec_dir not in sys.path:
+    sys.path.insert(0, _spec_dir)
+
 from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
 from version import VERSION

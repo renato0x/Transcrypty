@@ -41,13 +41,15 @@ def test_recommend_profile_tiers():
 
 def test_meets_minimum_checks_all_requirements():
     ok, reasons = hardware.meets_minimum(
-        hardware.HardwareInfo(ram_gb=4.0, logical_cores=4, avx2=True, is_64bit=True, gpu_name="", has_nvidia=False)
+        hardware.HardwareInfo(ram_gb=4.0, logical_cores=4, avx2=True, is_64bit=True, gpu_name="", has_nvidia=False),
+        machine="x86_64",
     )
     assert ok is True
     assert reasons == []
 
     ok_bad, reasons_bad = hardware.meets_minimum(
-        hardware.HardwareInfo(ram_gb=3.5, logical_cores=4, avx2=False, is_64bit=False, gpu_name="", has_nvidia=False)
+        hardware.HardwareInfo(ram_gb=3.5, logical_cores=4, avx2=False, is_64bit=False, gpu_name="", has_nvidia=False),
+        machine="x86_64",
     )
     assert ok_bad is False
     assert len(reasons_bad) == 3
@@ -82,6 +84,7 @@ def test_detect_gpu_powershell_fallback_handles_nvidia_and_errors(monkeypatch):
         calls.append((cmd, kwargs))
         return SimpleNamespace(returncode=0, stdout="Intel(R) UHD Graphics\nNVIDIA GeForce RTX 3060\n")
 
+    monkeypatch.setattr(hardware.sys, "platform", "win32")
     monkeypatch.setattr(hardware, "_query_gpu_wmi", lambda: None)
     monkeypatch.setattr(hardware.subprocess, "run", fake_run)
 
@@ -165,6 +168,7 @@ def test_detect_ram_avx2_and_is_64bit_edge_cases(monkeypatch):
     assert hardware._detect_is_64bit() is False
 
     # Missing kernel32 windll fallback returns safe defaults without raising
+    monkeypatch.setattr(hardware.sys, "platform", "win32")
     monkeypatch.setattr(hardware, "ctypes", SimpleNamespace())
     monkeypatch.setattr(hardware.os.path, "exists", lambda _p: False)
     assert hardware._detect_ram_gb() == 0.0

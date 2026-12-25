@@ -279,6 +279,7 @@ class NotchWidget(QWidget):
 
         self._committed_text = ""
         self._provisional_text = ""
+        self._live_layout = None
         self._live_target_h = 44
         self._download_progress = 0.0
         self._download_label = "Baixando modelo"
@@ -669,6 +670,8 @@ class NotchWidget(QWidget):
             lines.append(line)
             y += line_step
         layout.endLayout()
+        # Keep the QTextLayout alive so returned QTextLine objects never dangle.
+        self._live_layout = layout
         return layout, lines, full, len(committed)
 
     def _compute_live_height(self) -> int:

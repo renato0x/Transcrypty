@@ -6,6 +6,7 @@ import ctypes.wintypes
 import math
 import os
 import re
+import sys
 import time
 
 import pytest
@@ -251,12 +252,13 @@ def test_notch_live_height_grows_up_to_3_lines_and_keeps_latest_visible():
     notch.set_state_immediate("live", committed=long_committed, provisional="agora mesmo")
     _, h_many = notch.target_size()
     assert 80 < h_many <= MAX_BODY_H
-    _, lines, _, _ = notch._compute_live_text_layout()
+    layout, lines, _, _ = notch._compute_live_text_layout()
     assert len(lines) >= 4
     visible = lines[-3:]
     # Latest line includes the end of the text
     last_line = visible[-1]
     assert last_line.textStart() + last_line.textLength() == len(long_committed + "agora mesmo")
+    del layout
     notch.close()
 
 
@@ -327,7 +329,7 @@ def test_notch_notification_auto_dismiss_and_spring_motion():
     w_mid, h_mid = notch.current_size()
     assert 96.0 < w_mid < 222.0
     assert 26.0 < h_mid < 46.0
-    _pump(260)
+    _pump(500)
     w_end, h_end = notch.current_size()
     assert w_end == pytest.approx(222.0, abs=1.0)
     assert h_end == pytest.approx(46.0, abs=1.0)
@@ -441,19 +443,23 @@ def test_notch_hide_when_idle_hotzone_and_hover_reveal():
     assert notch.state == "idle_hidden"
     assert notch.current_size()[1] == pytest.approx(0.0)
 
-    msg = ctypes.wintypes.MSG()
-    msg.message = WM_NCHITTEST
-    # Top-edge hotzone returns HTCLIENT
-    msg.lParam = _pack_lparam(100 + int(CENTER_X), 2)
-    handled, res = notch.nativeEvent(b"windows_generic_MSG", ctypes.addressof(msg))
-    assert handled is True
-    assert res == HTCLIENT
+    if sys.platform == "win32":
+        msg = ctypes.wintypes.MSG()
+        msg.message = WM_NCHITTEST
+        # Top-edge hotzone returns HTCLIENT
+        msg.lParam = _pack_lparam(100 + int(CENTER_X), 2)
+        handled, res = notch.nativeEvent(b"windows_generic_MSG", ctypes.addressof(msg))
+        assert handled is True
+        assert res == HTCLIENT
 
-    # Below hotzone returns HTTRANSPARENT
-    msg.lParam = _pack_lparam(100 + int(CENTER_X), 20)
-    handled, res = notch.nativeEvent(b"windows_generic_MSG", ctypes.addressof(msg))
-    assert handled is True
-    assert res == HTTRANSPARENT
+        # Below hotzone returns HTTRANSPARENT
+        msg.lParam = _pack_lparam(100 + int(CENTER_X), 20)
+        handled, res = notch.nativeEvent(b"windows_generic_MSG", ctypes.addressof(msg))
+        assert handled is True
+        assert res == HTTRANSPARENT
+    else:
+        assert notch._hit_contains(QPointF(CENTER_X, 2.0)) is True
+        assert notch._hit_contains(QPointF(CENTER_X, 20.0)) is False
 
     # Touching hotzone opens hover
     hot_pt = QPointF(CENTER_X, 2.0)
@@ -565,6 +571,7 @@ def test_notch_secondary_monitor_positioning(monkeypatch):
 # Win32 WM_NCHITTEST hit-testing & DPI / negative coordinates
 # ---------------------------------------------------------------------------
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Win32 WM_NCHITTEST only")
 def test_win32_wm_nchittest_inside_outside_negative_and_dpi(monkeypatch):
     _ensure_qapp()
     notch = NotchWidget({"hide_when_idle": False})

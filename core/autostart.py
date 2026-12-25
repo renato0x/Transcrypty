@@ -75,7 +75,7 @@ def is_enabled(
     home_dir: Optional[str] = None,
     env: Optional[Mapping[str, str]] = None,
 ) -> bool:
-    plat = _platform(platform_name)
+    plat = "win32" if (platform_name is None and reg_mod is not None) else _platform(platform_name)
     if plat == "darwin":
         return os.path.exists(macos_plist_path(home_dir=home_dir))
     if plat != "win32":
@@ -100,7 +100,7 @@ def set_enabled(
     home_dir: Optional[str] = None,
     env: Optional[Mapping[str, str]] = None,
 ) -> bool:
-    plat = _platform(platform_name)
+    plat = "win32" if (platform_name is None and reg_mod is not None) else _platform(platform_name)
 
     if plat == "darwin":
         plist_path = macos_plist_path(home_dir=home_dir)

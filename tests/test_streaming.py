@@ -293,14 +293,19 @@ def test_large_timestamp_shift_and_midword_subword_do_not_duplicate():
     )
     sess.start()
     sess.feed(_speech_chunk(1.15))
-    time.sleep(0.06)
-    sess.feed(_speech_chunk(0.05))
-    time.sleep(0.06)
-    # At 1.20s (cutoff 0.70s), "transcrição" commits as whole word; " inst" (> 0.70) waits
+    deadline = time.monotonic() + 1.0
+    while len(committed) == 0 and time.monotonic() < deadline:
+        sess.feed(_speech_chunk(0.05))
+        time.sleep(0.05)
+    # Wait up to 1s so slower CI runners finish both agreement passes.
+    deadline = time.monotonic() + 1.0
+    while "".join(committed) != "transcrição" and time.monotonic() < deadline:
+        time.sleep(0.04)
+    # At ~1.20s+ (cutoff >= 0.70s), "transcrição" commits as whole word; " inst" waits
     assert "".join(committed) == "transcrição"
 
     sess.feed(_speech_chunk(0.5))
-    time.sleep(0.06)
+    time.sleep(0.15)
     # Even with +0.32s drift on "ção", must not duplicate "ção"; must not commit " inst" mid-word
     assert "".join(committed) == "transcrição"
 

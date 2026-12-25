@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import re
+import sys
 import threading
 import time
 from unittest.mock import MagicMock
@@ -330,7 +331,8 @@ def test_settings_panel_interactive_hotkey_capture_and_suspend_signal():
     )
     assert btn.is_capturing is False
     assert saved[-1]["hotkey"] == "ctrl+alt+z"
-    assert btn.text() == "Ctrl + Alt + Z"
+    expected_label = "Ctrl + Option + Z" if sys.platform == "darwin" else "Ctrl + Alt + Z"
+    assert btn.text() == expected_label
     assert capture_events[-2:] == [True, False]
 
     # 3. Standalone F9
@@ -596,7 +598,8 @@ def test_settings_panel_set_config_no_emit_and_autostart_getter():
     assert panel.mode_control.current_key() == "auto"
     assert panel.language_combo.currentData() == "pt"
     assert panel.profile_control.current_key() == "economy"
-    assert panel.hotkey_button.text() == "Ctrl + Alt + Z"
+    expected_label = "Ctrl + Option + Z" if sys.platform == "darwin" else "Ctrl + Alt + Z"
+    assert panel.hotkey_button.text() == expected_label
     assert panel.silence_slider.value() == 2100
     assert panel.silence_value_label.text() == "2100 ms"
     assert panel.autostart_switch.isChecked() is False

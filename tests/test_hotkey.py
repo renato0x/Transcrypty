@@ -227,6 +227,10 @@ def test_letter_combo_toggle_and_push_with_exact_modifiers():
     assert push_events == ["start", "stop"]
 
 
+import sys
+import pytest
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Win32 WH_KEYBOARD_LL hook only")
 def test_global_hotkey_service_filters_injected_dispatches_signals_and_suspends(monkeypatch):
     app = _ensure_qapp()
 
@@ -333,6 +337,7 @@ def test_global_hotkey_service_filters_injected_dispatches_signals_and_suspends(
     svc.stop()
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Win32 WH_KEYBOARD_LL hook only")
 def test_global_hotkey_service_hook_error_emits_signal():
     app = _ensure_qapp()
 
