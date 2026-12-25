@@ -857,6 +857,12 @@ def test_e2e_late_focus_switch_preserves_copied_notification_after_idle():
     assert clipboard
     assert notch.state == "notification"
     assert notch._notif_title == "Copiado"
+    assert notch._dismiss_timer.isActive() is True
+
+    # Simulate 2500 ms notification dismiss timeout (single-shot timer stops before firing) -> must return to idle_mini (not processing!)
+    notch._dismiss_timer.stop()
+    notch._on_dismiss_timeout()
+    assert notch.state == "idle_mini"
 
     ctrl.shutdown()
     panel.close()

@@ -172,10 +172,7 @@ class AppController(QObject):
         self.panel.set_config(self.cfg)
 
     def _on_session_state_changed(self, state: str) -> None:
-        if state == "idle" and self.notch.state in ("notification", "error"):
-            pass
-        else:
-            self.notch.set_state(state)
+        self.notch.set_state(state)
 
         if state == "idle" and self._pending_update_info is not None:
             self._flush_pending_update()
