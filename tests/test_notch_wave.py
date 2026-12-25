@@ -76,6 +76,8 @@ def test_wave_bar_count_bounds_and_modes():
     for raw, expected in [
         ("idle_mini", "idle"),
         ("idle_full", "idle"),
+        ("idle_hidden", "idle"),
+        ("hover", "idle"),
         ("listening", "active"),
         ("live", "active"),
         ("processing", "processing"),
@@ -153,7 +155,7 @@ def test_wave_download_progress_and_painting():
 
 def test_notch_window_flags_dimensions_and_all_9_states():
     _ensure_qapp()
-    notch = NotchWidget({"idle_minimize": True, "hotkey": "ctrl+shift", "mode": "toggle"})
+    notch = NotchWidget({"hide_when_idle": False, "hotkey": "ctrl+shift", "mode": "toggle"})
     assert notch.width() == WINDOW_W == 436
     assert notch.height() == WINDOW_H == 148
 
@@ -167,8 +169,8 @@ def test_notch_window_flags_dimensions_and_all_9_states():
 
     expected_states = [
         ("idle_mini", {}, (96, 26)),
-        ("idle_full", {}, (190, 34)),
-        ("hover", {}, (230, 58)),
+        ("idle_hidden", {}, (96, 0)),
+        ("hover", {}, (222, 46)),
         ("listening", {}, (240, 44)),
         ("live", {"committed": "Olá ", "provisional": "mundo"}, (360, 61)),
         ("processing", {}, (240, 44)),
@@ -196,8 +198,8 @@ def test_notch_window_flags_dimensions_and_all_9_states():
     notch.set_state_immediate("idle")
     assert notch.state == "idle_mini"
 
-    notch.apply_config({"idle_minimize": False})
-    assert notch.state == "idle_full"
+    notch.apply_config({"hide_when_idle": True})
+    assert notch.state == "idle_hidden"
     notch.close()
 
 
@@ -264,7 +266,7 @@ def test_notch_live_height_grows_up_to_3_lines_and_keeps_latest_visible():
 
 def test_notch_hover_intent_delays_zero_controls_and_non_collapsible_while_recording():
     _ensure_qapp()
-    notch = NotchWidget({"idle_minimize": True, "hotkey": "ctrl+shift"})
+    notch = NotchWidget({"hide_when_idle": False, "hotkey": "ctrl+shift"})
     assert HOVER_OPEN_DELAY_MS == 120
     assert HOVER_CLOSE_DELAY_MS == 600
     assert NOTIFICATION_DURATION_MS == 2500
@@ -316,19 +318,19 @@ def test_notch_hover_intent_delays_zero_controls_and_non_collapsible_while_recor
 
 def test_notch_notification_auto_dismiss_and_spring_motion():
     _ensure_qapp()
-    notch = NotchWidget({"idle_minimize": True})
+    notch = NotchWidget({"hide_when_idle": False})
     notch.set_state_immediate("idle_mini")
 
     # Opening spring animation smoothly moves toward hover size
     notch.set_state("hover")
     _pump(110)
     w_mid, h_mid = notch.current_size()
-    assert 96.0 < w_mid < 230.0
-    assert 26.0 < h_mid < 58.0
+    assert 96.0 < w_mid < 222.0
+    assert 26.0 < h_mid < 46.0
     _pump(260)
     w_end, h_end = notch.current_size()
-    assert w_end == pytest.approx(230.0, abs=1.0)
-    assert h_end == pytest.approx(58.0, abs=1.0)
+    assert w_end == pytest.approx(222.0, abs=1.0)
+    assert h_end == pytest.approx(46.0, abs=1.0)
 
     # Notification auto-dismisses back to idle
     notch.show_notification("Copiado", "Pronto", duration_ms=220)
@@ -340,7 +342,7 @@ def test_notch_notification_auto_dismiss_and_spring_motion():
 
 def test_notch_notification_and_error_preserved_over_idle_and_returns_to_live():
     _ensure_qapp()
-    notch = NotchWidget({"idle_minimize": True})
+    notch = NotchWidget({"hide_when_idle": False})
     notch.set_state_immediate("processing")
 
     # Late "Copiado" notification right before stop_recording emits "idle"
@@ -351,16 +353,18 @@ def test_notch_notification_and_error_preserved_over_idle_and_returns_to_live():
     _pump(80)
     assert notch.state == "notification"
 
-    # Once dismiss timer fires, settles cleanly to idle_mini (or idle_full if toggled)
+    # Once dismiss timer fires, settles cleanly to idle_mini (or defers hide if hide_when_idle=True)
     _pump(220)
     assert notch.state == "idle_mini"
 
-    notch.apply_config({"idle_minimize": False})
+    notch.apply_config({"hide_when_idle": True})
     notch.show_error("Microfone desconectado", duration_ms=220)
     notch.set_state("idle")
     assert notch.state == "error"
     _pump(300)
-    assert notch.state == "idle_full"
+    assert notch.state == "idle_mini"
+    assert notch._idle_hide_timer.isActive()
+    notch.apply_config({"hide_when_idle": False})
 
     # Notification during active "live" recording preserves notice over live updates & returns to live
     notch.set_state_immediate("live", committed="Olá", provisional="")
@@ -386,7 +390,7 @@ def test_notch_notification_and_error_preserved_over_idle_and_returns_to_live():
 
 def test_wave_timer_pauses_when_hidden_and_resumes_when_shown():
     _ensure_qapp()
-    notch = NotchWidget({"idle_minimize": True})
+    notch = NotchWidget({"hide_when_idle": False})
     notch.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen, True)
 
     assert not notch.wave._timer.isActive()
@@ -394,8 +398,19 @@ def test_wave_timer_pauses_when_hidden_and_resumes_when_shown():
     _ensure_qapp().processEvents()
     assert notch.wave._timer.isActive()
 
-    # Switching to hover/notification hides WaveWidget and stops its 60 fps timer
+    # Wave remains visible & active in hover for visual continuity
     notch.set_state_immediate("hover")
+    _ensure_qapp().processEvents()
+    assert notch.wave.isVisible()
+    assert notch.wave._timer.isActive()
+
+    # Switching to notification or idle_hidden hides WaveWidget and stops its 60 fps timer
+    notch.set_state_immediate("notification", title="Copiado")
+    _ensure_qapp().processEvents()
+    assert not notch.wave.isVisible()
+    assert not notch.wave._timer.isActive()
+
+    notch.set_state_immediate("idle_hidden")
     _ensure_qapp().processEvents()
     assert not notch.wave.isVisible()
     assert not notch.wave._timer.isActive()
@@ -408,6 +423,46 @@ def test_wave_timer_pauses_when_hidden_and_resumes_when_shown():
     notch.close()
 
 
+def test_wave_idle_mini_amplitude_is_lively():
+    _ensure_qapp()
+    wave = WaveWidget()
+    wave.set_mode("idle")
+    wave.set_compact(True)
+    wave.snap_idle()
+    heights = wave.bar_heights
+    assert max(heights) >= 0.30
+    assert (max(heights) - min(heights)) >= 0.12
+
+
+def test_notch_hide_when_idle_hotzone_and_hover_reveal():
+    _ensure_qapp()
+    notch = NotchWidget({"hide_when_idle": True, "hotkey": "ctrl+shift"})
+    notch.move(100, 0)
+    assert notch.state == "idle_hidden"
+    assert notch.current_size()[1] == pytest.approx(0.0)
+
+    msg = ctypes.wintypes.MSG()
+    msg.message = WM_NCHITTEST
+    # Top-edge hotzone returns HTCLIENT
+    msg.lParam = _pack_lparam(100 + int(CENTER_X), 2)
+    handled, res = notch.nativeEvent(b"windows_generic_MSG", ctypes.addressof(msg))
+    assert handled is True
+    assert res == HTCLIENT
+
+    # Below hotzone returns HTTRANSPARENT
+    msg.lParam = _pack_lparam(100 + int(CENTER_X), 20)
+    handled, res = notch.nativeEvent(b"windows_generic_MSG", ctypes.addressof(msg))
+    assert handled is True
+    assert res == HTTRANSPARENT
+
+    # Touching hotzone opens hover
+    hot_pt = QPointF(CENTER_X, 2.0)
+    QApplication.sendEvent(notch, QEnterEvent(hot_pt, hot_pt, hot_pt))
+    _pump(180)
+    assert notch.state == "hover"
+    notch.close()
+
+
 # ---------------------------------------------------------------------------
 # Drag, clamping, double-click reset & multi-monitor positioning
 # ---------------------------------------------------------------------------
@@ -417,7 +472,7 @@ def test_notch_drag_clamping_and_double_click_reset(monkeypatch):
     primary = QApplication.primaryScreen()
     geo = primary.geometry()
 
-    notch = NotchWidget({"idle_minimize": True})
+    notch = NotchWidget({"hide_when_idle": False})
     notch.set_state_immediate("idle_mini")
     emitted = []
     notch.position_changed.connect(emitted.append)
@@ -512,7 +567,7 @@ def test_notch_secondary_monitor_positioning(monkeypatch):
 
 def test_win32_wm_nchittest_inside_outside_negative_and_dpi(monkeypatch):
     _ensure_qapp()
-    notch = NotchWidget({"idle_minimize": True})
+    notch = NotchWidget({"hide_when_idle": False})
     notch.set_state_immediate("idle_mini")
     notch.move(100, 0)
 

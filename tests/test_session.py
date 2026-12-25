@@ -176,7 +176,7 @@ def _base_cfg(**overrides):
         "language": "auto",
         "auto_send": False,
         "sounds": False,
-        "idle_minimize": True,
+        "hide_when_idle": False,
         "profile": "balanced",
         "threads": 4,
         "step_ms": 30,

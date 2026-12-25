@@ -23,7 +23,7 @@ DEFAULT_OUT_DIR = (
 def _setup_states(notch: NotchWidget) -> list[tuple[str, str, dict]]:
     return [
         ("01_idle_mini.png", "idle_mini", {}),
-        ("02_idle_full.png", "idle_full", {}),
+        ("02_idle_hidden.png", "idle_hidden", {}),
         ("03_hover.png", "hover", {}),
         ("04_listening.png", "listening", {"rms": 0.42}),
         (
@@ -52,7 +52,7 @@ def render_all(out_dir: str = DEFAULT_OUT_DIR) -> list[str]:
 
     notch = NotchWidget(
         cfg={
-            "idle_minimize": True,
+            "hide_when_idle": False,
             "hotkey": "ctrl+shift",
             "mode": "toggle",
         }
@@ -137,7 +137,7 @@ def render_all(out_dir: str = DEFAULT_OUT_DIR) -> list[str]:
             "language": "auto",
             "auto_send": False,
             "sounds": True,
-            "idle_minimize": True,
+            "hide_when_idle": False,
             "profile": "balanced",
             "threads": 4,
             "step_ms": 400,

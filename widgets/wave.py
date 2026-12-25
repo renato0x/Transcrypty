@@ -68,6 +68,8 @@ class WaveWidget(QWidget):
         alias = {
             "idle_mini": "idle",
             "idle_full": "idle",
+            "idle_hidden": "idle",
+            "hover": "idle",
             "listening": "active",
             "live": "active",
             "downloading": "download",
@@ -144,7 +146,7 @@ class WaveWidget(QWidget):
 
     def _tick(self) -> None:
         if self._mode == "idle":
-            self._phase += 0.045
+            self._phase += 0.082
         elif self._mode == "active":
             self._phase += 0.14
             # Gentle decay if no fresh RMS packet arrived in this frame
@@ -165,13 +167,16 @@ class WaveWidget(QWidget):
         targets = [0.1] * n
 
         if self._mode == "idle":
-            base = 0.16 if self._compact else 0.19
-            amp = 0.10 if self._compact else 0.14
+            base = 0.14 if self._compact else 0.16
+            amp = 0.44 if self._compact else 0.48
+            cap = 0.68 if self._compact else 0.72
             for i in range(n):
                 t = i / max(1, n - 1)
-                bell = 0.55 + 0.45 * math.sin(t * math.pi)
-                breath = 0.5 + 0.5 * math.sin(self._phase + i * 0.34)
-                targets[i] = min(0.45, base + amp * breath * bell)
+                bell = 0.34 + 0.66 * (math.sin(t * math.pi) ** 0.85)
+                w1 = 0.5 + 0.5 * math.sin(self._phase + i * 0.44)
+                w2 = 0.5 + 0.5 * math.sin(self._phase * 1.48 - i * 0.31)
+                breath = 0.68 * w1 + 0.32 * w2
+                targets[i] = min(cap, base + amp * breath * bell)
 
         elif self._mode == "active":
             # Fixed static perceptual curve (no per-frame peak normalization)
@@ -250,8 +255,12 @@ class WaveWidget(QWidget):
             rect = QRectF(x, y, bar_w, bar_h)
             grad = QLinearGradient(x, y, x, y + bar_h)
             if self._mode == "idle":
-                alpha_top = 185 if self._compact else 210
-                alpha_bot = 115 if self._compact else 135
+                if self._compact:
+                    alpha_top = min(255, int(175 + 65 * norm))
+                    alpha_bot = min(230, int(115 + 55 * norm))
+                else:
+                    alpha_top = min(255, int(190 + 60 * norm))
+                    alpha_bot = min(235, int(125 + 60 * norm))
                 grad.setColorAt(0.0, QColor(255, 255, 255, alpha_top))
                 grad.setColorAt(1.0, QColor(184, 179, 173, alpha_bot))
             elif self._mode == "processing":

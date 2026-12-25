@@ -37,8 +37,12 @@ CENTER_X = WINDOW_W / 2.0  # 218.0
 
 HOVER_OPEN_DELAY_MS = 120
 HOVER_CLOSE_DELAY_MS = 600
+IDLE_HIDE_DELAY_MS = 1800
 NOTIFICATION_DURATION_MS = 2500
 ERROR_DURATION_MS = 4500
+
+HIDDEN_HOTZONE_W = 144.0
+HIDDEN_HOTZONE_H = 6.0
 
 OPEN_OMEGA = 23.0   # ~260 ms critically-damped settling
 CLOSE_OMEGA = 33.0  # ~180 ms critically-damped settling
@@ -50,8 +54,8 @@ HTCLIENT = 1
 
 STATE_SPECS = {
     "idle_mini": (96, 26),
-    "idle_full": (190, 34),
-    "hover": (230, 58),
+    "idle_hidden": (96, 0),
+    "hover": (222, 46),
     "listening": (240, 44),
     "live": (360, 44),
     "processing": (240, 44),
@@ -66,7 +70,8 @@ MODE_LABELS = {
     "push": "Push",
 }
 
-_WAVE_STATES = frozenset({"idle_mini", "idle_full", "listening", "live", "processing", "download"})
+_WAVE_STATES = frozenset({"idle_mini", "hover", "listening", "live", "processing", "download"})
+_SESSION_STATES = frozenset({"idle_mini", "idle_hidden", "listening", "live", "processing", "download"})
 _NON_COLLAPSIBLE_STATES = frozenset({"listening", "live", "processing", "download"})
 
 
@@ -212,12 +217,12 @@ class NotchWidget(QWidget):
         self.setFixedSize(WINDOW_W, WINDOW_H)
 
         cfg = dict(cfg) if cfg is not None else {}
-        self._idle_minimize = bool(cfg.get("idle_minimize", True))
+        self._hide_when_idle = bool(cfg.get("hide_when_idle", False))
         self._hotkey_label = _format_hotkey(str(cfg.get("hotkey", "ctrl+shift")))
         self._mode_label = MODE_LABELS.get(str(cfg.get("mode", "toggle")), "Toggle")
         self._notch_pos = cfg.get("notch_pos")
 
-        initial_state = "idle_mini" if self._idle_minimize else "idle_full"
+        initial_state = "idle_hidden" if self._hide_when_idle else "idle_mini"
         init_w, init_h = STATE_SPECS[initial_state]
         self._state = initial_state
         self._session_state = initial_state
@@ -249,7 +254,9 @@ class NotchWidget(QWidget):
 
         self.wave = WaveWidget(self)
         self.wave.set_mode("idle")
-        self.wave.set_compact(self._idle_minimize)
+        self.wave.set_compact(True)
+        if initial_state == "idle_hidden":
+            self.wave.setVisible(False)
 
         self._anim_timer = QTimer(self)
         self._anim_timer.setTimerType(Qt.TimerType.PreciseTimer)
@@ -268,6 +275,10 @@ class NotchWidget(QWidget):
         self._hover_close_timer.setSingleShot(True)
         self._hover_close_timer.timeout.connect(self._on_hover_close_timeout)
 
+        self._idle_hide_timer = QTimer(self)
+        self._idle_hide_timer.setSingleShot(True)
+        self._idle_hide_timer.timeout.connect(self._on_idle_hide_timeout)
+
         self._dismiss_timer = QTimer(self)
         self._dismiss_timer.setSingleShot(True)
         self._dismiss_timer.timeout.connect(self._on_dismiss_timeout)
@@ -281,7 +292,7 @@ class NotchWidget(QWidget):
 
     @property
     def is_idle(self) -> bool:
-        return self._state in ("idle_mini", "idle_full")
+        return self._state in ("idle_mini", "idle_hidden")
 
     @property
     def notch_pos(self) -> Optional[dict]:
@@ -303,7 +314,15 @@ class NotchWidget(QWidget):
         )
 
     def _idle_state_name(self) -> str:
-        return "idle_mini" if self._idle_minimize else "idle_full"
+        return "idle_hidden" if self._hide_when_idle else "idle_mini"
+
+    def _hit_contains(self, local_pt: QPointF) -> bool:
+        if self._state == "idle_hidden" or (
+            self._h_spring.value <= 2.0 and self._w_spring.target <= 96.0 and self._h_spring.target == 0.0
+        ):
+            hotzone = QRectF(CENTER_X - HIDDEN_HOTZONE_W / 2.0, 0.0, HIDDEN_HOTZONE_W, HIDDEN_HOTZONE_H)
+            return hotzone.contains(local_pt)
+        return self.current_path().contains(local_pt)
 
     def _normalize_state_name(self, state: str) -> str:
         if state == "idle":
@@ -336,13 +355,22 @@ class NotchWidget(QWidget):
             self._live_target_h = self._compute_live_height()
 
     def _sync_wave_for_state(self, state: str, immediate: bool = False) -> None:
-        if state in ("idle_mini", "idle_full"):
+        if state == "idle_mini":
             self.wave.set_mode("idle")
-            self.wave.set_compact(state == "idle_mini")
+            self.wave.set_compact(True)
             self.wave.setVisible(True)
             self.wave.set_opacity(1.0)
             if immediate:
                 self.wave.snap_idle()
+        elif state == "hover":
+            self.wave.set_mode("idle")
+            self.wave.set_compact(False)
+            self.wave.setVisible(True)
+            self.wave.set_opacity(1.0)
+            if immediate:
+                self.wave.snap_idle()
+        elif state == "idle_hidden":
+            self.wave.setVisible(False)
         elif state in ("listening", "live"):
             self.wave.set_compact(False)
             self.wave.set_mode("active")
@@ -369,17 +397,31 @@ class NotchWidget(QWidget):
             self.wave.setVisible(False)
 
     def set_state(self, state: str, **kwargs) -> None:
+        raw_state = state
         resolved = self._normalize_state_name(state)
         self._apply_state_kwargs(resolved, kwargs)
 
-        if resolved in _WAVE_STATES:
+        # Defer hiding after an active state so the notch visibly settles in idle_mini first.
+        schedule_idle_hide = False
+        if (
+            raw_state == "idle"
+            and self._hide_when_idle
+            and self._state in ("listening", "live", "processing", "notification", "error", "download")
+        ):
+            resolved = "idle_mini"
+            schedule_idle_hide = True
+
+        if resolved in _SESSION_STATES:
             self._session_state = resolved
 
         if self._state in ("notification", "error") and self._dismiss_timer.isActive():
-            if resolved in ("idle_mini", "idle_full"):
+            if resolved in ("idle_mini", "idle_hidden"):
                 return
             if resolved == "live" and self._state == "notification":
                 return
+
+        if resolved != "idle_mini" or not schedule_idle_hide:
+            self._idle_hide_timer.stop()
 
         if resolved in _NON_COLLAPSIBLE_STATES:
             self._hover_open_timer.stop()
@@ -415,6 +457,9 @@ class NotchWidget(QWidget):
         self._sync_wave_for_state(resolved, immediate=False)
         self._layout_wave()
 
+        if schedule_idle_hide and not self._pointer_inside and not self._drag_active:
+            self._idle_hide_timer.start(IDLE_HIDE_DELAY_MS)
+
         if not self._anim_timer.isActive():
             self._anim_timer.start()
         self.update()
@@ -426,11 +471,12 @@ class NotchWidget(QWidget):
 
         self._hover_open_timer.stop()
         self._hover_close_timer.stop()
+        self._idle_hide_timer.stop()
         self._dismiss_timer.stop()
         self._anim_timer.stop()
         self._pulse_timer.stop()
 
-        if resolved in _WAVE_STATES:
+        if resolved in _SESSION_STATES:
             self._session_state = resolved
 
         self._prev_state = resolved
@@ -506,8 +552,8 @@ class NotchWidget(QWidget):
     def apply_config(self, cfg: dict) -> None:
         if not isinstance(cfg, dict):
             return
-        if "idle_minimize" in cfg:
-            self._idle_minimize = bool(cfg["idle_minimize"])
+        if "hide_when_idle" in cfg:
+            self._hide_when_idle = bool(cfg["hide_when_idle"])
         if "hotkey" in cfg:
             self._hotkey_label = _format_hotkey(str(cfg.get("hotkey", "ctrl+shift")))
         if "mode" in cfg:
@@ -516,12 +562,12 @@ class NotchWidget(QWidget):
             self._notch_pos = cfg["notch_pos"]
             self.reposition()
 
-        if self._state in ("idle_mini", "idle_full"):
+        if self._state in ("idle_mini", "idle_hidden"):
             target_idle = self._idle_state_name()
             if target_idle != self._state:
+                self._idle_hide_timer.stop()
                 self.set_state(target_idle)
             else:
-                self.wave.set_compact(self._idle_minimize)
                 self.update()
         elif self._state == "hover":
             self.update()
@@ -598,16 +644,19 @@ class NotchWidget(QWidget):
         left = CENTER_X - w / 2.0
         right = CENTER_X + w / 2.0
 
-        if self._state == "idle_mini":
-            ww = min(48, max(24, int(round(w - 36))))
-            wh = 14
-            wx = int(round(CENTER_X - ww / 2.0))
+        if self._state in ("idle_mini", "hover"):
+            mini_w = float(STATE_SPECS["idle_mini"][0])
+            hover_w = float(STATE_SPECS["hover"][0])
+            p = max(0.0, min(1.0, (w - mini_w) / (hover_w - mini_w)))
+            ww = int(round(52.0 + 6.0 * p))
+            wh = int(round(16.0 + 2.0 * p))
+            cx_start = CENTER_X
+            cx_end = right - 16.0 - ww / 2.0
+            wave_cx = cx_start + (cx_end - cx_start) * p
+            wx = int(round(wave_cx - ww / 2.0))
             wy = int(round((h - wh) / 2.0))
-        elif self._state == "idle_full":
-            ww = 52
-            wh = 16
-            wx = int(round(right - 16 - ww))
-            wy = int(round((h - wh) / 2.0))
+        elif self._state == "idle_hidden":
+            return
         elif self._state == "listening":
             ww = 114
             wh = 22
@@ -662,19 +711,24 @@ class NotchWidget(QWidget):
 
     def _on_hover_open_timeout(self) -> None:
         if self._pointer_inside and self.is_idle and not self._drag_active:
+            self._idle_hide_timer.stop()
             self.set_state("hover")
 
     def _on_hover_close_timeout(self) -> None:
         if not self._pointer_inside and self._state == "hover" and not self._drag_active:
+            self._idle_hide_timer.stop()
             self.set_state(self._idle_state_name())
+
+    def _on_idle_hide_timeout(self) -> None:
+        if self._hide_when_idle and self._state == "idle_mini" and not self._pointer_inside and not self._drag_active:
+            self.set_state("idle_hidden")
 
     def _on_dismiss_timeout(self) -> None:
         if self._state in ("notification", "error"):
             if self._session_state in ("listening", "live", "processing", "download"):
-                target = self._session_state
+                self.set_state(self._session_state)
             else:
-                target = self._idle_state_name()
-            self.set_state(target)
+                self.set_state("idle")
 
     # ------------------------------------------------------------------
     # Multi-monitor positioning & drag along top edge
@@ -758,7 +812,7 @@ class NotchWidget(QWidget):
                 if not math.isfinite(dpr) or dpr <= 0.0:
                     dpr = 1.0
                 local_pt = self.mapFromGlobal(QPointF(x_phys / dpr, y_phys / dpr))
-                if self.current_path().contains(QPointF(local_pt)):
+                if self._hit_contains(QPointF(local_pt)):
                     return True, HTCLIENT
                 return True, HTTRANSPARENT
         return super().nativeEvent(eventType, message)
@@ -767,6 +821,7 @@ class NotchWidget(QWidget):
         self._pointer_inside = inside
         if inside:
             self._hover_close_timer.stop()
+            self._idle_hide_timer.stop()
             if self.is_idle and not self._drag_active and not self._hover_open_timer.isActive():
                 self._hover_open_timer.start(HOVER_OPEN_DELAY_MS)
         else:
@@ -776,7 +831,7 @@ class NotchWidget(QWidget):
 
     def enterEvent(self, event) -> None:
         pos = event.position()
-        self._update_hover_state(self.current_path().contains(pos))
+        self._update_hover_state(self._hit_contains(pos))
         super().enterEvent(event)
 
     def leaveEvent(self, event) -> None:
@@ -784,13 +839,18 @@ class NotchWidget(QWidget):
         super().leaveEvent(event)
 
     def mousePressEvent(self, event) -> None:
-        if event.button() == Qt.MouseButton.LeftButton and self.current_path().contains(event.position()):
+        if (
+            event.button() == Qt.MouseButton.LeftButton
+            and self._state != "idle_hidden"
+            and self._hit_contains(event.position())
+        ):
             self._drag_active = True
             self._drag_moved = False
             self._drag_press_global = event.globalPosition()
             self._drag_offset_x = event.globalPosition().x() - float(self.x())
             self._hover_open_timer.stop()
             self._hover_close_timer.stop()
+            self._idle_hide_timer.stop()
             event.accept()
             return
         super().mousePressEvent(event)
@@ -812,7 +872,7 @@ class NotchWidget(QWidget):
             event.accept()
             return
 
-        inside = self.current_path().contains(event.position())
+        inside = self._hit_contains(event.position())
         self._update_hover_state(inside)
         super().mouseMoveEvent(event)
 
@@ -837,7 +897,11 @@ class NotchWidget(QWidget):
         super().mouseReleaseEvent(event)
 
     def mouseDoubleClickEvent(self, event) -> None:
-        if event.button() == Qt.MouseButton.LeftButton and self.current_path().contains(event.position()):
+        if (
+            event.button() == Qt.MouseButton.LeftButton
+            and self._state != "idle_hidden"
+            and self._hit_contains(event.position())
+        ):
             self._drag_active = False
             self._drag_moved = False
             self._notch_pos = None
@@ -852,6 +916,7 @@ class NotchWidget(QWidget):
         self._pulse_timer.stop()
         self._hover_open_timer.stop()
         self._hover_close_timer.stop()
+        self._idle_hide_timer.stop()
         self._dismiss_timer.stop()
         super().closeEvent(event)
 
@@ -865,8 +930,13 @@ class NotchWidget(QWidget):
 
         w = self._w_spring.value
         h = self._h_spring.value
+        if h <= 1.2:
+            return
         br = self._br_spring.value
         sr = self._sr_spring.value
+
+        if h < 14.0:
+            painter.setOpacity(max(0.0, min(1.0, (h - 1.0) / 13.0)))
 
         notch_path = build_notch_path(CENTER_X, w, h, br, sr)
         contour_path = build_contour_path(CENTER_X, w, h, br, sr)
@@ -946,69 +1016,70 @@ class NotchWidget(QWidget):
         left = CENTER_X - w / 2.0
         right = CENTER_X + w / 2.0
 
-        if state == "idle_mini":
-            return
-
-        if state == "idle_full":
-            self._paint_app_mark(painter, left + 16.0, h / 2.0)
-            title_font = _make_font(12, QFont.Weight.Medium)
-            painter.setFont(title_font)
-            painter.setPen(QColor("#D1D1D6"))
-            text_rect = QRectF(left + 35.0, 0.0, max(20.0, w - 108.0), h)
-            painter.drawText(
-                text_rect,
-                Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
-                "Transcrypty",
-            )
+        if state in ("idle_mini", "idle_hidden"):
             return
 
         if state == "hover":
-            pad_x = 18.0
-            # Top row: status dot + "Pronto" on left, active mode tag on right
-            dot_cx = left + pad_x + 3.5
-            dot_cy = 18.0
+            text_x = left + 16.0
+            max_text_right = right - 16.0 - 58.0 - 12.0
+
+            # Row 1: compact status dot + "Pronto · Modo" inline
+            dot_r = 2.5
+            dot_cx = text_x + dot_r
+            dot_cy = 16.5
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(52, 199, 89, 45))
-            painter.drawEllipse(QPointF(dot_cx, dot_cy), 6.0, 6.0)
-            painter.setBrush(QColor("#34C759"))
-            painter.drawEllipse(QPointF(dot_cx, dot_cy), 3.2, 3.2)
+            painter.setBrush(QColor("#30D158"))
+            painter.drawEllipse(QPointF(dot_cx, dot_cy), dot_r, dot_r)
 
-            painter.setFont(_make_font(13, QFont.Weight.DemiBold))
-            painter.setPen(QColor("#FFFFFF"))
+            label_x = text_x + 11.0
+            status_font = _make_font(11, QFont.Weight.DemiBold)
+            meta_font = _make_font(11, QFont.Weight.Normal)
+            status_fm = QFontMetricsF(status_font)
+            meta_fm = QFontMetricsF(meta_font)
+
+            status_text = "Pronto"
+            status_w = status_fm.horizontalAdvance(status_text)
+            painter.setFont(status_font)
+            painter.setPen(QColor("#EBEBF0"))
             painter.drawText(
-                QRectF(left + pad_x + 13.0, 8.0, 90.0, 20.0),
+                QRectF(label_x, 9.0, status_w + 2.0, 15.0),
                 Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
-                "Pronto",
+                status_text,
             )
 
-            painter.setFont(_make_font(11, QFont.Weight.Medium))
+            sep_x = label_x + status_w
+            sep_text = " · "
+            sep_w = meta_fm.horizontalAdvance(sep_text)
+            painter.setFont(meta_font)
+            painter.setPen(QColor("#5A5A60"))
+            painter.drawText(
+                QRectF(sep_x, 9.0, sep_w + 2.0, 15.0),
+                Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                sep_text,
+            )
+
+            mode_x = sep_x + sep_w
+            mode_max_w = max(12.0, max_text_right - mode_x)
+            mode_text = meta_fm.elidedText(self._mode_label, Qt.TextElideMode.ElideRight, mode_max_w)
             painter.setPen(QColor("#8E8E93"))
             painter.drawText(
-                QRectF(left + pad_x, 8.0, w - 2.0 * pad_x, 20.0),
-                Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
-                self._mode_label,
-            )
-
-            # Bottom row: "Atalho" + hotkey keycap pill
-            painter.setFont(_make_font(11, QFont.Weight.Normal))
-            painter.setPen(QColor("#8E8E93"))
-            painter.drawText(
-                QRectF(left + pad_x, 31.0, 60.0, 20.0),
+                QRectF(mode_x, 9.0, mode_max_w, 15.0),
                 Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
-                "Atalho",
+                mode_text,
             )
 
-            hk_font = _make_font(11, QFont.Weight.Medium)
-            fm = QFontMetricsF(hk_font)
-            hk_text = fm.elidedText(self._hotkey_label, Qt.TextElideMode.ElideRight, w - 2.0 * pad_x - 56.0)
-            pill_w = min(w - 2.0 * pad_x - 48.0, fm.horizontalAdvance(hk_text) + 16.0)
-            pill_rect = QRectF(right - pad_x - pill_w, 32.0, pill_w, 18.0)
-            painter.setPen(QPen(QColor(255, 255, 255, 32), 1.0))
-            painter.setBrush(QColor(255, 255, 255, 16))
-            painter.drawRoundedRect(pill_rect, 5.0, 5.0)
+            # Row 2: quiet hotkey hint aligned under status label (no box, no prefix)
+            hk_font = _make_font(10, QFont.Weight.Normal)
+            hk_fm = QFontMetricsF(hk_font)
+            hk_max_w = max(20.0, max_text_right - label_x)
+            hk_text = hk_fm.elidedText(self._hotkey_label, Qt.TextElideMode.ElideRight, hk_max_w)
             painter.setFont(hk_font)
-            painter.setPen(QColor("#E5E5EA"))
-            painter.drawText(pill_rect, Qt.AlignmentFlag.AlignCenter, hk_text)
+            painter.setPen(QColor("#636366"))
+            painter.drawText(
+                QRectF(label_x, 24.5, hk_max_w, 14.0),
+                Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                hk_text,
+            )
             return
 
         if state == "listening":
@@ -1144,20 +1215,6 @@ class NotchWidget(QWidget):
                 Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
                 msg,
             )
-
-    @staticmethod
-    def _paint_app_mark(painter: QPainter, x: float, cy: float) -> None:
-        """Discreet 5-bar monochrome capsule mark matching the application icon."""
-        heights = (4.5, 8.0, 11.0, 8.0, 4.5)
-        bar_w = 1.8
-        gap = 1.4
-        painter.setPen(Qt.PenStyle.NoPen)
-        for i, bh in enumerate(heights):
-            bx = x + i * (bar_w + gap)
-            by = cy - bh / 2.0
-            alpha = 210 if i in (1, 2, 3) else 145
-            painter.setBrush(QColor(255, 255, 255, alpha))
-            painter.drawRoundedRect(QRectF(bx, by, bar_w, bh), bar_w / 2.0, bar_w / 2.0)
 
     def _paint_pulsing_coral_dot(self, painter: QPainter, cx: float, cy: float, radius: float) -> None:
         pulse = 0.5 + 0.5 * math.sin(self._pulse_phase)

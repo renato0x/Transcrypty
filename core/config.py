@@ -22,7 +22,7 @@ DEFAULT_CONFIG = {
     "language": "auto",
     "auto_send": False,
     "sounds": True,
-    "idle_minimize": True,
+    "hide_when_idle": False,
     "profile": "balanced",
     "threads": 4,
     "step_ms": 400,
@@ -84,6 +84,8 @@ def migrate(raw):
         for legacy in ("auto_paste", "model_size"):
             data.pop(legacy, None)
 
+    data.pop("idle_minimize", None)
+
     if _LEGACY_POS_KEY in data:
         legacy_pos = data.pop(_LEGACY_POS_KEY)
         if "notch_pos" not in data:
@@ -104,7 +106,7 @@ def migrate(raw):
     merged["benchmarked"] = bool(merged["benchmarked"])
     merged["auto_send"] = bool(merged["auto_send"])
     merged["sounds"] = bool(merged["sounds"])
-    merged["idle_minimize"] = bool(merged["idle_minimize"])
+    merged["hide_when_idle"] = bool(merged["hide_when_idle"])
     merged["autostart"] = bool(merged["autostart"])
     if not isinstance(merged["hotkey"], str) or not merged["hotkey"].strip():
         merged["hotkey"] = DEFAULT_CONFIG["hotkey"]
@@ -129,7 +131,12 @@ def load():
         )
         raw = _read(old_path) if os.path.exists(old_path) else None
     cfg = migrate(raw)
-    if not isinstance(raw, dict) or raw.get("version") != SCHEMA_VERSION or _LEGACY_POS_KEY in raw:
+    if (
+        not isinstance(raw, dict)
+        or raw.get("version") != SCHEMA_VERSION
+        or _LEGACY_POS_KEY in raw
+        or "idle_minimize" in raw
+    ):
         save(cfg)
     return cfg
 

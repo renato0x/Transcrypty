@@ -42,7 +42,7 @@ def _base_cfg(**overrides):
         "language": "auto",
         "auto_send": False,
         "sounds": True,
-        "idle_minimize": True,
+        "hide_when_idle": False,
         "profile": "balanced",
         "threads": 4,
         "step_ms": 400,
@@ -141,7 +141,7 @@ def test_settings_panel_flags_primary_controls_and_persistence():
     assert panel.findChildren(QCheckBox) == []
     assert isinstance(panel.auto_send_switch, ToggleSwitch)
     assert isinstance(panel.sounds_switch, ToggleSwitch)
-    assert isinstance(panel.idle_minimize_switch, ToggleSwitch)
+    assert isinstance(panel.hide_when_idle_switch, ToggleSwitch)
 
     # Mode segmented control
     panel.mode_control.button("auto").click()
@@ -165,8 +165,8 @@ def test_settings_panel_flags_primary_controls_and_persistence():
     assert saved[-1]["auto_send"] is True
     panel.sounds_switch.click()
     assert saved[-1]["sounds"] is False
-    panel.idle_minimize_switch.click()
-    assert saved[-1]["idle_minimize"] is False
+    panel.hide_when_idle_switch.click()
+    assert saved[-1]["hide_when_idle"] is True
 
     # Footer dynamic version & signals
     assert panel.version_label.text() == f"v{app_version.VERSION}"

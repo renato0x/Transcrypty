@@ -818,16 +818,16 @@ class SettingsPanel(QWidget):
         toggles_block.setSpacing(9)
         self.auto_send_switch = ToggleSwitch(bool(self._cfg.get("auto_send", False)), self)
         self.sounds_switch = ToggleSwitch(bool(self._cfg.get("sounds", True)), self)
-        self.idle_minimize_switch = ToggleSwitch(bool(self._cfg.get("idle_minimize", True)), self)
+        self.hide_when_idle_switch = ToggleSwitch(bool(self._cfg.get("hide_when_idle", False)), self)
 
         self.auto_send_switch.toggled.connect(lambda v: self._update_bool("auto_send", v))
         self.sounds_switch.toggled.connect(lambda v: self._update_bool("sounds", v))
-        self.idle_minimize_switch.toggled.connect(lambda v: self._update_bool("idle_minimize", v))
+        self.hide_when_idle_switch.toggled.connect(lambda v: self._update_bool("hide_when_idle", v))
 
         toggles_block.addLayout(self._make_switch_row("Auto envio", self.auto_send_switch))
         toggles_block.addLayout(self._make_switch_row("Sons", self.sounds_switch))
         toggles_block.addLayout(
-            self._make_switch_row("Minimizar quando ocioso", self.idle_minimize_switch)
+            self._make_switch_row("Ocultar quando ocioso", self.hide_when_idle_switch)
         )
         root.addLayout(toggles_block)
 
@@ -1078,8 +1078,8 @@ class SettingsPanel(QWidget):
                 self.auto_send_switch.setChecked(bool(self._cfg.get("auto_send", False)))
             with QSignalBlocker(self.sounds_switch):
                 self.sounds_switch.setChecked(bool(self._cfg.get("sounds", True)))
-            with QSignalBlocker(self.idle_minimize_switch):
-                self.idle_minimize_switch.setChecked(bool(self._cfg.get("idle_minimize", True)))
+            with QSignalBlocker(self.hide_when_idle_switch):
+                self.hide_when_idle_switch.setChecked(bool(self._cfg.get("hide_when_idle", False)))
 
             profile = str(self._cfg.get("profile", "balanced"))
             if profile == "custom" or profile not in PROFILE_SETTINGS:

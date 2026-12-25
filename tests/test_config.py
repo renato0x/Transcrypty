@@ -25,10 +25,11 @@ def test_migrate_from_v02():
 
 
 def test_migrate_keeps_custom_hotkey_and_fills_defaults():
-    new = cfg.migrate({"hotkey": "ctrl+alt+k"})
+    new = cfg.migrate({"hotkey": "ctrl+alt+k", "idle_minimize": True})
     assert new["hotkey"] == "ctrl+alt+k"
     assert new["mode"] == "toggle"
-    assert new["idle_minimize"] is True
+    assert new["hide_when_idle"] is False
+    assert "idle_minimize" not in new
     assert new["notch_pos"] is None
     assert new["benchmarked"] is False
     assert "".join(["is", "land_pos"]) not in new
