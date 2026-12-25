@@ -1,6 +1,11 @@
 PySide6>=6.5.0
-faster-whisper>=1.0.0
+onnx-asr>=0.13.0
+onnxruntime>=1.19.0
+huggingface_hub>=0.25.0
+tqdm>=4.66.0
 sounddevice>=0.4.6
 numpy>=1.24.0
-plyer>=2.1.0
-webrtcvad>=2.0.10
+pynput>=1.7.7; sys_platform != "win32"
+pyobjc-framework-Quartz>=10.0; sys_platform == "darwin"
+pyobjc-framework-ApplicationServices>=10.0; sys_platform == "darwin"
+pyobjc-framework-Cocoa>=10.0; sys_platform == "darwin"

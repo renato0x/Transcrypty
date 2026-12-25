@@ -1,6 +1,7 @@
 import struct
 import math
 import os
+import zlib
 
 SIZES = [256, 64, 48, 32, 16]
 
@@ -235,6 +236,30 @@ def _draw_banner(w, h):
     return pixels
 
 
+def _png_chunk(chunk_type: bytes, data: bytes) -> bytes:
+    crc = zlib.crc32(chunk_type + data) & 0xFFFFFFFF
+    return struct.pack(">I", len(data)) + chunk_type + data + struct.pack(">I", crc)
+
+
+def _make_png(w: int, h: int, pixels_4byte: bytearray) -> bytes:
+    """Encode BGRA pixel buffer to standard RGBA PNG using stdlib zlib only."""
+    raw = bytearray()
+    for y in range(h):
+        raw.append(0)  # filter type None
+        row_start = y * w * 4
+        for x in range(w):
+            i = row_start + x * 4
+            b, g, r, a = pixels_4byte[i], pixels_4byte[i + 1], pixels_4byte[i + 2], pixels_4byte[i + 3]
+            raw.extend((r, g, b, a))
+    ihdr = struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + _png_chunk(b"IHDR", ihdr)
+        + _png_chunk(b"IDAT", zlib.compress(bytes(raw), level=9))
+        + _png_chunk(b"IEND", b"")
+    )
+
+
 def main():
     out_dir = os.path.dirname(os.path.abspath(__file__))
     sizes_data = []
@@ -249,6 +274,11 @@ def main():
             with open(bmp_path, "wb") as f:
                 f.write(bmp)
             print(f"logo.bmp ({size}x{size})")
+
+            png_path = os.path.join(out_dir, "logo.png")
+            with open(png_path, "wb") as f:
+                f.write(_make_png(size, size, px))
+            print(f"logo.png ({size}x{size})")
 
     ico_path = os.path.join(out_dir, "logo.ico")
     ico_data = _make_ico(sizes_data)

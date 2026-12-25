@@ -2,7 +2,9 @@ import os
 import logging
 from logging.handlers import RotatingFileHandler
 
-LOG_DIR = os.path.join(os.environ.get("APPDATA", ""), "Transcrypty", "logs")
+from core import paths
+
+LOG_DIR = paths.logs_dir()
 
 
 def setup_logger():
